@@ -8,14 +8,16 @@
  * report — they are deliberately NOT authored by whoever wrote the code they
  * test, which is exactly why they caught what internal fixtures missed.
  */
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs"
+import { tmpdir, homedir } from "node:os"
 import { join } from "node:path"
 
 const wikiDir = mkdtempSync(join(tmpdir(), "memtest-"))
 process.env["OPENCODE_WIKI_DIR"] = wikiDir
 delete process.env["OPENCODE_WIKI_TOC_BUDGET"]
 process.env["OPENCODE_WIKI_GIT"] = "0"
+// Short prompt timeout so the timeout path is testable without a 5-minute wait
+process.env["OPENCODE_WIKI_PROMPT_TIMEOUT_MS"] = "200"
 
 const dist = new URL("../dist/", import.meta.url).href
 const { redactSecrets } = await import(dist + "lib/redact.js")
@@ -263,6 +265,173 @@ const dupes = wiki.findDuplicates()
 check("detects shared code_path (trailing slash tolerant)", dupes.some((g) => g.reason.includes("code_path")))
 check("deletePage removes a page", wiki.deletePage("projects/dupe-b/overview.md") === true)
 check("no code_path dupes remain", !wiki.findDuplicates().some((g) => g.reason.includes("code_path")))
+
+// ───────────────────────── distillation merges ─────────────────────────
+section("distill: failed merge never overwrites an existing page (2026-09-23 review)")
+
+const { distillTranscript } = await import(dist + "lib/distill.js")
+
+/**
+ * Minimal stand-in for the SDK client: session.create returns a child ID,
+ * session.prompt replays scripted replies in order. `null` simulates a
+ * timed-out / empty reply without waiting on the real 5-minute timeout.
+ */
+function mockClient(replies) {
+  const queue = [...replies]
+  const calls = { prompts: 0, aborts: 0 }
+  return {
+    calls,
+    session: {
+      create: async () => ({ data: { id: "child-session" } }),
+      prompt: async () => {
+        calls.prompts++
+        const next = queue.shift()
+        return next == null ? { data: { parts: [] } } : { data: { parts: [{ type: "text", text: next }] } }
+      },
+      abort: async () => {
+        calls.aborts++
+        return { data: true }
+      },
+    },
+  }
+}
+
+const victimBody = "EXISTING KNOWLEDGE: prod endpoint is https://api.internal:8443, requires mTLS"
+guard("write merge victim", () =>
+  wiki.writePage({ relPath: "topics/merge-victim.md", type: "Topic", title: "Victim", description: "d", tags: [], timestamp: "", body: victimBody })
+)
+const fragment =
+  "## PAGE: Topic\nslug: merge-victim\ntitle: Victim\ndescription: d\ntags: []\nnew fragment only\n## END"
+
+for (const [name, mergeReply] of [
+  ["merge reply empty (timeout)", null],
+  ["merge reply unparseable", "Sure! Here is the merged page, I combined everything."],
+]) {
+  const report = await distillTranscript(mockClient([fragment, mergeReply]), {
+    transcript: "x".repeat(600),
+    directory: "/tmp",
+  })
+  const after = wiki.readPage("topics/merge-victim.md")
+  check(`${name}: existing body survives`, after?.body.includes("EXISTING KNOWLEDGE"), after?.body)
+  check(`${name}: reported as skipped, not written`, report?.written.length === 0 && report?.skipped.length === 1, JSON.stringify(report))
+}
+
+const okMerge = await distillTranscript(
+  mockClient([
+    fragment,
+    "## PAGE: Topic\nslug: merge-victim\ntitle: Victim\ndescription: d\ntags: []\n" + victimBody + "\nnew fragment only\n## END",
+  ]),
+  { transcript: "x".repeat(600), directory: "/tmp" }
+)
+const merged = wiki.readPage("topics/merge-victim.md")
+check("successful merge is written", okMerge?.written.includes("topics/merge-victim.md"), JSON.stringify(okMerge))
+check("successful merge keeps old + new", merged?.body.includes("EXISTING KNOWLEDGE") && merged?.body.includes("new fragment only"))
+
+section("distill: a timed-out prompt is aborted and its timer released")
+const hanging = mockClient([])
+hanging.session.prompt = () => new Promise(() => {}) // never answers
+const hungReport = await distillTranscript(hanging, { transcript: "x".repeat(600), directory: "/tmp" })
+check("timed-out distillation returns null (retried later)", hungReport === null)
+check("timed-out child session is aborted", hanging.calls.aborts === 1, `aborts=${hanging.calls.aborts}`)
+
+// ───────────────────────── long transcripts ─────────────────────────
+section("transcripts: long sessions are chunked, never truncated (2026-09-23 review)")
+
+const { buildTranscriptChunks } = await import(dist + "lib/transcript.js")
+
+/** 120 alternating messages of ~1,500 chars each ≈ 185K chars rendered */
+const longSession = Array.from({ length: 120 }, (_, i) => ({
+  info: {
+    id: `msg_${String(i).padStart(3, "0")}`,
+    role: i % 2 === 0 ? "user" : "assistant",
+    ...(i % 2 === 1 ? { tokens: { input: 50_000, output: 100, reasoning: 0, cache: { read: 0, write: 0 } } } : {}),
+  },
+  parts: [{ type: "text", text: `MARKER-${i} ` + "detail ".repeat(210) }],
+}))
+
+const chunks = guard("buildTranscriptChunks", () => buildTranscriptChunks(longSession)) ?? []
+const joined = chunks.map((c) => c.text).join("\n")
+check("long session splits into several chunks", chunks.length >= 3, `chunks=${chunks.length}`)
+check("earliest content is kept", joined.includes("MARKER-0 "))
+check("every message is present exactly once", longSession.every((_, i) => joined.split(`MARKER-${i} `).length === 2))
+check("chunks stay near the cap", chunks.every((c) => c.text.length <= 60_200), chunks.map((c) => c.text.length).join(","))
+check("last chunk's cursor is the last message", chunks.at(-1)?.lastMessageID === "msg_119", chunks.at(-1)?.lastMessageID)
+check("chunk cursors increase", chunks.every((c, i) => i === 0 || c.lastMessageID > chunks[i - 1].lastMessageID))
+const sinceChunks = guard("chunks since cursor", () => buildTranscriptChunks(longSession, "msg_100")) ?? []
+check("cursor: only messages after it", sinceChunks.length === 1 && !sinceChunks[0].text.includes("MARKER-100 ") && sinceChunks[0].text.includes("MARKER-101 "))
+check("short session is one chunk without a part header", (guard("short", () => buildTranscriptChunks(longSession.slice(0, 4))) ?? [])[0]?.text.startsWith("USER:"))
+
+section("janitor: partial harvest advances the cursor only over what was captured")
+
+const { createJanitorHook, tokenGrowth } = await import(dist + "hooks/janitor.js")
+const state = await import(dist + "lib/state.js")
+
+function janitorClient(replies) {
+  const base = mockClient(replies)
+  base.session.get = async () => ({ data: { id: "ses_long" } })
+  base.session.messages = async () => ({ data: longSession })
+  base.config = { providers: async () => ({ data: { providers: [] } }) }
+  return base
+}
+const pageBlock = (slug) => `## PAGE: Topic\nslug: ${slug}\ntitle: ${slug}\ndescription: d\ntags: []\nbody for ${slug}\n## END`
+const idle = { event: { type: "session.idle", properties: { sessionID: "ses_long" } } }
+
+// Run 1: chunk 1 distils, chunk 2's prompt fails
+await createJanitorHook(janitorClient([pageBlock("janitor-a"), null]), "/tmp")(idle)
+const c1 = state.readState().cursors["ses_long"]
+check("cursor stops at the end of the last captured chunk", c1?.lastMessageID === chunks[0]?.lastMessageID, `${c1?.lastMessageID} vs ${chunks[0]?.lastMessageID}`)
+check("partial harvest leaves the debounce open for a retry", c1?.lastHarvest === 0, String(c1?.lastHarvest))
+
+// Run 2: the remaining chunks all distil
+await createJanitorHook(janitorClient([pageBlock("janitor-b"), pageBlock("janitor-c"), pageBlock("janitor-d")]), "/tmp")(idle)
+const c2 = state.readState().cursors["ses_long"]
+check("complete harvest moves the cursor to the last message", c2?.lastMessageID === "msg_119", c2?.lastMessageID)
+check("complete harvest closes the debounce", (c2?.lastHarvest ?? 0) > 0)
+
+section("janitor: token growth survives compaction (2026-09-23 review)")
+check("normal growth is the difference", tokenGrowth?.(160_000, 150_000) === 10_000)
+check("post-compaction shrink counts as fresh growth", tokenGrowth?.(20_000, 150_000) === 20_000)
+
+section("hardening (2026-09-23 review)")
+
+// deletePage must refuse to leave the wiki, like readPage/writePage do
+const outside = join(wikiDir, "..", `outside-${process.pid}.md`)
+writeFileSync(outside, "must survive")
+check("deletePage refuses ../ traversal", wiki.deletePage(`../outside-${process.pid}.md`) === false)
+check("file outside the wiki still exists", guard("outside exists", () => readFileSync(outside, "utf-8")) === "must survive")
+rmSync(outside, { force: true })
+
+// A secret in a title is redacted like one in the body
+guard("write secret title", () =>
+  wiki.writePage({ relPath: "topics/title-secret.md", type: "Topic", title: "rotate AKIAIOSFODNN7EXAMPLE", description: "d", tags: [], timestamp: "", body: "b" })
+)
+check("title secret redacted", !wiki.readPage("topics/title-secret.md")?.title.includes("AKIAIOSFODNN7EXAMPLE"))
+
+// A body-cap retry that comes back under a different slug stays on the same page
+const overLong = Array(200).fill("line").join("\n")
+const retryReport = await distillTranscript(
+  mockClient([
+    `## PAGE: Topic\nslug: retry-target\ntitle: Retry\ndescription: d\ntags: []\n${overLong}\n## END`,
+    "## PAGE: Topic\nslug: retry-target-renamed\ntitle: Retry\ndescription: d\ntags: []\nshort enough now\n## END",
+  ]),
+  { transcript: "x".repeat(600), directory: "/tmp" }
+)
+check("retry is written to the original slug", retryReport?.written.includes("topics/retry-target.md"), JSON.stringify(retryReport))
+check("retry does not create a renamed page", wiki.readPage("topics/retry-target-renamed.md") == null)
+
+section("wiki location: plugin option, env precedence")
+{
+  const envDir = process.env["OPENCODE_WIKI_DIR"]
+  guard("setWikiDirOption", () => wiki.setWikiDirOption("/persistent/wiki"))
+  check("env var still wins over the option", wiki.getWikiDir() === envDir, wiki.getWikiDir())
+  delete process.env["OPENCODE_WIKI_DIR"]
+  check("option applies without the env var", wiki.getWikiDir() === "/persistent/wiki", wiki.getWikiDir())
+  guard("setWikiDirOption ~", () => wiki.setWikiDirOption("~/notes"))
+  check("~/ is expanded", wiki.getWikiDir() === join(homedir(), "notes"), wiki.getWikiDir())
+  guard("setWikiDirOption unset", () => wiki.setWikiDirOption(undefined))
+  check("no option falls back to ~/wiki", wiki.getWikiDir() === join(homedir(), "wiki"), wiki.getWikiDir())
+  process.env["OPENCODE_WIKI_DIR"] = envDir
+}
 
 // ───────────────────────── summary ─────────────────────────
 rmSync(wikiDir, { recursive: true, force: true })

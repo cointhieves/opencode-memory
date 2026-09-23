@@ -19,8 +19,15 @@ export interface DistillReport {
   redacted: string[]
 }
 
-/** Per-prompt timeout — a stuck distillation must never wedge the janitor */
-const PROMPT_TIMEOUT_MS = 5 * 60_000
+/**
+ * Per-prompt timeout — a stuck distillation must never wedge the janitor.
+ * OPENCODE_WIKI_PROMPT_TIMEOUT_MS overrides it (mainly so the test suite can
+ * exercise the timeout path without waiting five minutes).
+ */
+const PROMPT_TIMEOUT_MS = (() => {
+  const raw = Number(process.env["OPENCODE_WIKI_PROMPT_TIMEOUT_MS"])
+  return Number.isFinite(raw) && raw > 0 ? raw : 5 * 60_000
+})()
 
 /** Re-prompt attempts when a page fails validation (body cap, mostly) */
 const WRITE_RETRIES = 2
@@ -163,7 +170,15 @@ export async function distillTranscript(
           MERGE_INSTRUCTION + pageToBlockText(existing, block.type, block.slug)
         )
         const merged = mergeReply ? parseBlocks(mergeReply)[0] : undefined
-        if (merged) final = { ...merged, type: block.type, slug: block.slug }
+        if (!merged) {
+          // The merge timed out or came back unparseable. Writing `block`
+          // here would REPLACE the existing page with only the new fragment,
+          // silently discarding everything already on it. Keep the page and
+          // report it as skipped (callers retry when nothing else was written).
+          report.skipped.push(`${relPath}: merge with existing page failed — existing page kept unchanged`)
+          continue
+        }
+        final = { ...merged, type: block.type, slug: block.slug }
       }
 
       // Provenance: accumulate source sessions, newest last, bounded
@@ -190,7 +205,7 @@ export async function distillTranscript(
       // for a corrected version, splitting overflow onto follow-up pages
       // rather than deleting it.
       let candidate: ParsedBlock | undefined = final
-      let candidatePath = relPath
+      const candidatePath = relPath
       let lastError = ""
 
       for (let attempt = 0; attempt <= WRITE_RETRIES; attempt++) {
@@ -220,8 +235,10 @@ export async function distillTranscript(
           const fixed = fixReply ? parseBlocks(fixReply) : []
           if (fixed.length === 0) break
 
-          candidate = { ...fixed[0]!, type: candidate.type }
-          candidatePath = resolveRelPath(candidate)
+          // The corrected block is the SAME page: keep its path even if the
+          // model invented a new slug, or the fix would land in a new file and
+          // leave the (possibly merged-into) original untouched
+          candidate = { ...fixed[0]!, type: candidate.type, slug: candidate.slug }
 
           // Any additional blocks are overflow pages — write them too
           for (const overflow of fixed.slice(1)) {
@@ -345,6 +362,8 @@ async function promptWithTimeout(
   system: string,
   text: string
 ): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let timedOut = false
   try {
     const result = await Promise.race([
       client.session.prompt({
@@ -354,8 +373,21 @@ async function promptWithTimeout(
           parts: [{ type: "text", text }],
         },
       }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), PROMPT_TIMEOUT_MS)),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true
+          resolve(null)
+        }, PROMPT_TIMEOUT_MS)
+      }),
     ])
+    if (timedOut) {
+      // Stop the child from generating on after we have given up on it —
+      // otherwise it keeps burning tokens and holds the provider slot.
+      try {
+        await client.session.abort({ path: { id: sessionID } })
+      } catch {}
+      return null
+    }
     if (!result || !("data" in result) || !result.data) return null
 
     const parts = (result.data as any).parts ?? []
@@ -365,6 +397,10 @@ async function promptWithTimeout(
     return texts.length > 0 ? texts.join("\n") : null
   } catch {
     return null
+  } finally {
+    // An uncleared 5-minute timer per prompt pins the process and leaks one
+    // pending timer for every distillation call.
+    if (timer) clearTimeout(timer)
   }
 }
 

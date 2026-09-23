@@ -1,6 +1,6 @@
 import type { PluginInput } from "@opencode-ai/plugin"
 import { openDb, listHistorySessions, getSessionMessages } from "./db.js"
-import { buildTranscript } from "./transcript.js"
+import { buildTranscriptChunks } from "./transcript.js"
 import { distillTranscript } from "./distill.js"
 import { readState, writeState } from "./state.js"
 import { maybeCommit } from "./git.js"
@@ -56,46 +56,69 @@ export async function startBootstrap(
     }
 
     const messages = getSessionMessages(db, session.id)
-    const transcript = buildTranscript(messages)
-    if (transcript.text.length < MIN_TRANSCRIPT_CHARS) {
+    // Long sessions are distilled chunk by chunk, oldest first, so their
+    // early content is captured too (it used to be dropped to fit one prompt)
+    const chunks = buildTranscriptChunks(messages)
+    const totalChars = chunks.reduce((sum, c) => sum + c.text.length, 0)
+    if (totalChars < MIN_TRANSCRIPT_CHARS) {
       markBootstrapped(session.id)
       return { outcome: "skipped", detail: "skipped (trivial transcript)" }
     }
 
-    const report = await distillTranscript(client, {
-      transcript: transcript.text,
-      directory: session.directory,
-      parentSessionID: excludeSessionID,
-      sourceSessionID: session.id,
-      onPluginSession: recordPluginSession,
-    })
-
-    if (!report) {
-      // Not marked done — retried on a future run
-      return { outcome: "failed", detail: "FAILED (will retry on next run)" }
-    }
-
-    // Content was produced but every page was rejected: do NOT mark the
-    // session done, or the knowledge is stranded forever. Report it as a
-    // failure so it is visible and retried, never as "nothing durable".
-    if (report.written.length === 0 && report.skipped.length > 0) {
-      return {
-        outcome: "failed",
-        detail: `ALL PAGES REJECTED (will retry): ${report.skipped.join("; ")}`,
+    const written: string[] = []
+    const skipped: string[] = []
+    const redacted: string[] = []
+    const chunkNote = chunks.length > 1 ? ` [${chunks.length} chunks]` : ""
+    const commitWritten = () => {
+      if (written.length > 0) {
+        maybeCommit(`memory: bootstrap ${session.id.slice(0, 12)} (${written.length} page write(s))`)
       }
     }
 
-    markBootstrapped(session.id)
-    if (report.written.length > 0) {
-      maybeCommit(`memory: bootstrap ${session.id.slice(0, 12)} (${report.written.length} page write(s))`)
+    for (const [i, chunk] of chunks.entries()) {
+      const report = await distillTranscript(client, {
+        transcript: chunk.text,
+        directory: session.directory,
+        parentSessionID: excludeSessionID,
+        sourceSessionID: session.id,
+        onPluginSession: recordPluginSession,
+      })
+      const where = chunks.length > 1 ? ` at chunk ${i + 1}/${chunks.length}` : ""
+
+      if (!report) {
+        // Not marked done — retried on a future run. Keep what earlier
+        // chunks already wrote (a retry merges into it, never duplicates).
+        commitWritten()
+        return { outcome: "failed", pages: written.length, detail: `FAILED${where} (will retry on next run)` }
+      }
+
+      // Content was produced but every page was rejected: do NOT mark the
+      // session done, or the knowledge is stranded forever. Report it as a
+      // failure so it is visible and retried, never as "nothing durable".
+      if (report.written.length === 0 && report.skipped.length > 0) {
+        commitWritten()
+        return {
+          outcome: "failed",
+          pages: written.length,
+          detail: `ALL PAGES REJECTED${where} (will retry): ${report.skipped.join("; ")}`,
+        }
+      }
+
+      written.push(...report.written)
+      skipped.push(...report.skipped)
+      redacted.push(...report.redacted)
     }
+
+    markBootstrapped(session.id)
+    commitWritten()
+    const unique = [...new Set(written)]
     return {
-      outcome: report.written.length > 0 ? "written" : "skipped",
-      pages: report.written.length,
+      outcome: written.length > 0 ? "written" : "skipped",
+      pages: written.length,
       detail: [
-        report.written.length > 0 ? `wrote ${report.written.join(", ")}` : "nothing durable",
-        ...report.skipped.map((s) => `REJECTED ${s}`),
-        ...report.redacted.map((r) => `redacted ${r}`),
+        (written.length > 0 ? `wrote ${unique.join(", ")}` : "nothing durable") + chunkNote,
+        ...skipped.map((s) => `REJECTED ${s}`),
+        ...redacted.map((r) => `redacted ${r}`),
       ].join("; "),
     }
   }

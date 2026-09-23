@@ -17,7 +17,8 @@ The plugin maintains a wiki of markdown pages (default `~/wiki`):
 
 Every page carries YAML frontmatter with a one-line `description`. From those
 descriptions the plugin derives a table of contents and injects it into the system
-prompt of every session (~600-800 tokens, hard-capped) together with one rule:
+prompt of every session (budgeted at 10% of the model's context window — see
+*Index sizing* below) together with one rule:
 *before claiming you lack knowledge or access, check the wiki via `memory_recall`.*
 If the session's working directory matches a Project page's `code_path`, that
 project's overview is injected too. Everything else is pulled on demand.
@@ -53,12 +54,14 @@ or merges topics, and never modifies or deletes an investigation.
 ## Installation
 
 These steps are written so that an OpenCode agent can execute them directly
-("clone https://github.com/omegaleon/opencode-memory and install it per its README").
+("clone https://github.com/cointhieves/opencode-memory and install it per its README").
+The repository previously lived at `omegaleon/opencode-memory`; that URL
+redirects here.
 
 ### Step 1 — Clone and build
 
 ```bash
-git clone https://github.com/omegaleon/opencode-memory ~/opencode-memory
+git clone https://github.com/cointhieves/opencode-memory ~/opencode-memory
 cd ~/opencode-memory
 npm install
 npm run build
@@ -102,6 +105,26 @@ No other configuration is required — the wiki directory, injected TOC, and
 recall rule all ship with the plugin. No AGENTS.md edits, no permission rules,
 no instruction files.
 
+To keep the wiki somewhere other than `~/wiki`, use the tuple form with a
+`wikiDir` option (requires an OpenCode version with plugin options; older
+versions ignore it and use `~/wiki`):
+
+```json
+{
+  "plugin": [
+    ["file:///home/YOUR_USER/opencode-memory/dist/index.js", { "wikiDir": "/data/wiki" }]
+  ]
+}
+```
+
+**Containers:** the wiki is the plugin's only copy of its knowledge. If
+OpenCode runs in a container, the plugin checkout and the wiki must both be on
+persistent storage (a mounted volume), not in the container's home directory —
+otherwise recreating the container silently deletes the whole wiki. Put the
+clone on a mounted path, point the `file://` entry at it, and set `wikiDir` to
+a mounted path as well. Recovery after a loss: re-run `memory_bootstrap`, which
+rebuilds from OpenCode's session database (itself usually a mounted path).
+
 ### Step 3 — Verify the plugin is loaded
 
 Restart OpenCode (the config is read at startup), then in a fresh session ask:
@@ -133,19 +156,23 @@ It is resumable and idempotent — processed sessions are never redone, and a
 crash or restart mid-run loses at most the one session being distilled. Skip
 this step if the machine has no session history worth mining.
 
-### Step 5 (optional) — Git and Obsidian
+### Step 5 (optional) — Obsidian
 
-```bash
-git init ~/wiki    # enables automatic commit of every wiki write
-```
+Git needs no setup: the wiki is initialised as a git repo on its first write
+and every write is committed (disable with `OPENCODE_WIKI_GIT=0`).
 
-Open `~/wiki` as an Obsidian vault to browse/search/graph the pages. Both are
-optional; the plugin works identically without them.
+Open the wiki directory as an Obsidian vault to browse/search/graph the pages.
+Optional; the plugin works identically without it.
 
 ### Troubleshooting
 
 - **memory tools missing** — plugin not loaded: wrong `file://` path, missing
-  build, or the config edit replaced instead of appended.
+  build, or the config edit replaced instead of appended. OpenCode logs
+  `loading plugin` even when the file does not exist and reports no error, so
+  check that the path really exists (`ls` the `dist/index.js` it names).
+- **Wiki suddenly empty** — check `memory_status` for the `Wiki:` path it is
+  using; in a container, a wiki on non-persistent storage is lost when the
+  container is recreated (see Step 2).
 - **"Bootstrap unavailable"** — OpenCode's session DB was not found at
   `$XDG_DATA_HOME/opencode/opencode.db` (default
   `~/.local/share/opencode/opencode.db`), or the runtime lacks `bun:sqlite`.
@@ -217,7 +244,12 @@ and prune to reclaim space.
 
 ## Configuration
 
-- `OPENCODE_WIKI_DIR` — wiki location (default `~/wiki`).
+- `OPENCODE_WIKI_DIR` — wiki location (default `~/wiki`). Takes precedence
+  over the `wikiDir` plugin option.
+- `wikiDir` plugin option — wiki location set in `opencode.json` (see Step 2).
+  Used when `OPENCODE_WIKI_DIR` is unset; default `~/wiki`.
+- `OPENCODE_WIKI_PROMPT_TIMEOUT_MS` — per-prompt timeout for distillation
+  child sessions (default 300000 = 5 min). A timed-out child is aborted.
 - `OPENCODE_WIKI_GIT` — set to `0` to disable automatic git init/commit of the wiki.
 - `OPENCODE_WIKI_TOC_CEILING` — optional absolute cap (chars) on the injected index.
 - `OPENCODE_WIKI_TOC_DESC_CHARS` — optional clip for descriptions on index lines only.
@@ -267,6 +299,41 @@ fixture for every defect found in the wild.
 ## Changelog
 
 Newest first, stamped in UTC. See `git log` for full detail.
+
+### 2026-09-23 — health review: silent-loss fixes, wikiDir option
+
+From a full code review after a container rebuild wiped a live wiki (the
+plugin checkout and `~/wiki` sat on the container's ephemeral layer; OpenCode
+logged "loading plugin" for the missing file with no error). Every fix below
+has a regression test that fails against the previous commit (23 failures).
+
+- **A failed merge overwrote the existing page.** If the merge prompt timed
+  out or came back unparseable, the distiller wrote only the new fragment over
+  the whole page. The page is now left untouched and the failure is reported
+  as `REJECTED` in job output. If nothing else from that transcript chunk was
+  written, the chunk is retried; if other pages were written, only this page's
+  new fragment is lost (never the existing page).
+- **Long transcripts lost their oldest content.** Transcripts over 60K chars
+  had their start dropped to fit one prompt, and the janitor cursor then moved
+  past it for good. Measured on one machine: 13 of 127 sessions exceeded the
+  cap; the largest lost ~95%. Transcripts are now split into chunks and each
+  is distilled; the janitor cursor only advances over chunks that succeeded.
+- **Janitor stalled after compaction.** Its token-growth debounce compared
+  against the pre-compaction context size, which is larger than anything after
+  compaction, so harvesting could stop for the rest of the session. A shrink
+  now counts as a fresh start.
+- **Timed-out prompts leaked.** The 5-minute timer was never cleared and the
+  child session was never aborted, so it kept generating after being
+  abandoned. Both fixed; the timeout is configurable
+  (`OPENCODE_WIKI_PROMPT_TIMEOUT_MS`).
+- **Hardening:** `memory_prune` deletes go through the same wiki-root
+  traversal guard as reads/writes; a body-cap retry stays on the page's own
+  path even if the model renames the slug; page titles are redacted like
+  bodies and descriptions.
+- **New `wikiDir` plugin option** so the wiki location can live in
+  `opencode.json`. Default unchanged (`~/wiki`); `OPENCODE_WIKI_DIR` still
+  takes precedence.
+- Repository moved to `cointhieves/opencode-memory` (old URL redirects).
 
 ### 2026-08-06T14:38Z — injection cost instrumentation
 

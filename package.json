@@ -1,7 +1,7 @@
 {
   "name": "opencode-memory",
   "version": "0.1.0",
-  "description": "Persistent memory for OpenCode — auto-saves session context, enables cross-session recall with global index and per-project session files",
+  "description": "Wiki-style persistent memory for OpenCode — a plain-markdown knowledge base built from your sessions and injected back as a compact index",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -33,7 +33,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/omegaleon/opencode-memory.git"
+    "url": "git+https://github.com/cointhieves/opencode-memory.git"
   },
   "peerDependencies": {
     "@opencode-ai/plugin": ">=1.0.0"

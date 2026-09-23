@@ -9,6 +9,7 @@ import { createMemoryPruneTool } from "./tools/memory-prune.js"
 import { createInjectHook } from "./hooks/inject.js"
 import { createJanitorHook } from "./hooks/janitor.js"
 import { createCompactionHook } from "./hooks/compaction.js"
+import { setWikiDirOption } from "./lib/wiki.js"
 
 /**
  * opencode-memory v2 — wiki-style persistent memory.
@@ -18,10 +19,17 @@ import { createCompactionHook } from "./hooks/compaction.js"
  * (memory_recall) or produced out-of-band (janitor, bootstrap) so the live
  * session's context never pays for knowledge capture.
  *
- * Wiki location: ~/wiki (override with OPENCODE_WIKI_DIR). Plain markdown +
- * YAML frontmatter; Obsidian-compatible; git optional.
+ * Wiki location: ~/wiki (override with OPENCODE_WIKI_DIR, or the `wikiDir`
+ * plugin option in opencode.json). Plain markdown + YAML frontmatter;
+ * Obsidian-compatible; git optional.
+ *
+ * The second argument carries per-plugin options from opencode.json
+ * (`[path, { ... }]` entries). Hosts that predate plugin options simply
+ * never pass it.
  */
-export const MemoryPlugin: Plugin = async ({ client, directory }) => {
+export const MemoryPlugin: Plugin = async ({ client, directory }, options?: Record<string, unknown>) => {
+  setWikiDirOption(options?.["wikiDir"])
+
   return {
     tool: {
       context_usage: createContextUsageTool(client),

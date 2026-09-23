@@ -1,6 +1,6 @@
 import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { getContextUsage } from "../lib/context.js"
-import { buildTranscript } from "../lib/transcript.js"
+import { buildTranscriptChunks } from "../lib/transcript.js"
 import { distillTranscript } from "../lib/distill.js"
 import { readState, writeState } from "../lib/state.js"
 import { maybeCommit } from "../lib/git.js"
@@ -55,42 +55,63 @@ export function createJanitorHook(client: PluginInput["client"], directory: stri
 
       const usage = await getContextUsage(client, sessionID)
       if (!usage) return
-      if (usage.tokens.total - cursor.lastTokens < HARVEST_MIN_TOKEN_GROWTH) return
+      if (tokenGrowth(usage.tokens.total, cursor.lastTokens) < HARVEST_MIN_TOKEN_GROWTH) return
 
-      // Build the transcript delta since the last harvest
+      // Build the transcript delta since the last harvest. A long delta is
+      // split into chunks rather than having its oldest part dropped — the
+      // cursor moves past whatever is harvested, so dropped content would
+      // never be seen again.
       const { data: messages } = await client.session.messages({ path: { id: sessionID } })
       if (!messages) return
-      const transcript = buildTranscript(messages as any, cursor.lastMessageID)
-      if (transcript.text.length < MIN_TRANSCRIPT_CHARS) return
+      const chunks = buildTranscriptChunks(messages as any, cursor.lastMessageID)
+      const totalChars = chunks.reduce((sum, c) => sum + c.text.length, 0)
+      if (totalChars < MIN_TRANSCRIPT_CHARS) return
 
-      const report = await distillTranscript(client, {
-        transcript: transcript.text,
-        directory,
-        parentSessionID: sessionID,
-        sourceSessionID: sessionID,
-        onPluginSession: (id) => {
-          ownSessions.add(id)
-          const s = readState()
-          s.pluginSessions.push(id)
-          writeState(s)
-        },
-      })
+      let harvestedTo: string | undefined
+      let completed = 0
+      const written: string[] = []
+      for (const chunk of chunks) {
+        // A bootstrap/consolidate job started meanwhile — yield to it
+        if (isJobRunning()) break
 
-      // Do NOT advance the cursor if every page was rejected — the delta
-      // still holds uncaptured knowledge and must be retried next harvest.
-      const allRejected = report != null && report.written.length === 0 && report.skipped.length > 0
+        const report = await distillTranscript(client, {
+          transcript: chunk.text,
+          directory,
+          parentSessionID: sessionID,
+          sourceSessionID: sessionID,
+          onPluginSession: (id) => {
+            ownSessions.add(id)
+            const s = readState()
+            s.pluginSessions.push(id)
+            writeState(s)
+          },
+        })
 
-      if (report && !allRejected) {
+        // Stop at the first chunk that failed or had every page rejected —
+        // it still holds uncaptured knowledge and must be retried next time,
+        // so the cursor must not move past it.
+        const allRejected = report != null && report.written.length === 0 && report.skipped.length > 0
+        if (!report || allRejected) break
+
+        completed++
+        written.push(...report.written)
+        harvestedTo = chunk.lastMessageID ?? harvestedTo
+      }
+
+      if (completed > 0) {
         const s = readState()
+        const finished = completed === chunks.length
         s.cursors[sessionID] = {
-          lastMessageID: transcript.lastMessageID ?? cursor.lastMessageID,
-          lastTokens: usage.tokens.total,
-          lastHarvest: Date.now(),
+          lastMessageID: harvestedTo ?? cursor.lastMessageID,
+          // Only a complete harvest resets the debounce; after a partial one
+          // the remaining chunks are retried at the next idle.
+          lastTokens: finished ? usage.tokens.total : cursor.lastTokens,
+          lastHarvest: finished ? Date.now() : cursor.lastHarvest,
         }
         writeState(s)
 
-        if (report.written.length > 0) {
-          maybeCommit(`memory: janitor harvest (${report.written.join(", ")})`)
+        if (written.length > 0) {
+          maybeCommit(`memory: janitor harvest (${[...new Set(written)].join(", ")})`)
         }
       }
     } catch {
@@ -99,4 +120,15 @@ export function createJanitorHook(client: PluginInput["client"], directory: stri
       inFlight.delete(sessionID)
     }
   }
+}
+
+/**
+ * Token growth since the last harvest. The token figure is the size of the
+ * CURRENT context, not a running total, so it shrinks when a session is
+ * compacted. A plain subtraction then goes negative and harvesting stalls
+ * until the context regrows past its pre-compaction peak — possibly never.
+ * A shrink therefore counts as a fresh start: growth is measured from zero.
+ */
+export function tokenGrowth(currentTokens: number, lastTokens: number): number {
+  return currentTokens >= lastTokens ? currentTokens - lastTokens : currentTokens
 }

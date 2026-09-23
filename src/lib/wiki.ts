@@ -125,11 +125,31 @@ export function getLastUsedBudget(): { budget: number; contextTokens: number } {
   return lastUsed
 }
 
+/** Wiki dir from the plugin's opencode.json options, set once at startup */
+let optionWikiDir: string | undefined
+
 /**
- * Wiki root directory. Overridable via OPENCODE_WIKI_DIR, defaults to ~/wiki.
+ * Record the `wikiDir` plugin option (opencode.json:
+ * `"plugin": [["file:///.../dist/index.js", { "wikiDir": "/code/wiki" }]]`).
+ * This keeps the location in the config file itself — useful in containers,
+ * where the config dir is often a persistent mount but the process env and
+ * home directory are not. A leading "~/" is expanded.
+ */
+export function setWikiDirOption(dir: unknown): void {
+  if (typeof dir !== "string" || !dir.trim()) {
+    optionWikiDir = undefined
+    return
+  }
+  const trimmed = dir.trim()
+  optionWikiDir = trimmed === "~" || trimmed.startsWith("~/") ? join(homedir(), trimmed.slice(1)) : trimmed
+}
+
+/**
+ * Wiki root directory. Precedence: OPENCODE_WIKI_DIR env var, then the
+ * `wikiDir` plugin option, then ~/wiki.
  */
 export function getWikiDir(): string {
-  return process.env["OPENCODE_WIKI_DIR"] ?? join(homedir(), "wiki")
+  return process.env["OPENCODE_WIKI_DIR"] ?? optionWikiDir ?? join(homedir(), "wiki")
 }
 
 function ensureDir(dir: string): void {
@@ -283,8 +303,9 @@ export function serializePage(page: WikiPage): string {
 export function writePage(page: WikiPage): string[] {
   const bodyScan = redactSecrets(page.body)
   const descScan = redactSecrets(page.description)
-  const clean: WikiPage = { ...page, body: bodyScan.text, description: descScan.text }
-  const redacted = [...new Set([...bodyScan.found, ...descScan.found])]
+  const titleScan = redactSecrets(page.title)
+  const clean: WikiPage = { ...page, body: bodyScan.text, description: descScan.text, title: titleScan.text }
+  const redacted = [...new Set([...bodyScan.found, ...descScan.found, ...titleScan.found])]
 
   // Clip an over-long description on a word boundary rather than rejecting
   // the page — see MAX_DESCRIPTION_CHARS.
@@ -603,8 +624,10 @@ export function findDuplicates(pages?: WikiPage[]): DuplicateGroup[] {
  */
 export function deletePage(relPath: string): boolean {
   try {
-    const filePath = join(getWikiDir(), relPath)
-    if (!existsSync(filePath)) return false
+    // Same traversal guard as reads and writes — a delete must never reach
+    // outside the wiki, whatever path the model passes in
+    const filePath = resolveWikiPath(relPath)
+    if (!filePath || !existsSync(filePath)) return false
     rmSync(filePath)
     // Clean up an emptied projects/<name>/ directory
     const dir = dirname(filePath)

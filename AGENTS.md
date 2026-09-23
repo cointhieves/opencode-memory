@@ -3,7 +3,8 @@
 ## Project Overview
 
 OpenCode plugin that provides wiki-style persistent memory across sessions. It maintains
-a plain-markdown wiki (default `~/wiki`, override `OPENCODE_WIKI_DIR`) of topic pages,
+a plain-markdown wiki (default `~/wiki`; override with `OPENCODE_WIKI_DIR`, or the `wikiDir`
+plugin option in opencode.json — env wins) of topic pages,
 investigation notes, and per-project overviews. A derived table of contents plus a recall
 rule is injected into every session's system prompt; knowledge capture runs out-of-band
 (idle-triggered janitor, batch bootstrap from OpenCode's session database) so the live
@@ -34,6 +35,11 @@ Also verify a fix by running the suite against the previous commit
 (`git worktree add /tmp/old <sha>`, build, copy `test/`, run) — a test that never
 failed proves nothing.
 
+Distillation is tested with a scripted mock client (`mockClient()` in `test/run.mjs`):
+`session.prompt` replays queued replies, `null` simulates a timeout/empty reply.
+The suite sets `OPENCODE_WIKI_PROMPT_TIMEOUT_MS` low so timeout paths run fast — a
+suite that hangs usually means a timer was left uncleared.
+
 ## Project Structure
 
 ```
@@ -47,7 +53,7 @@ src/
 │   ├── wiki.ts            # Page model: frontmatter parse/serialize, validation, TOC derivation
 │   ├── redact.ts          # Narrow credential redaction applied at the write choke point
 │   ├── distill.ts         # Child-session distillation + read-merge-rewrite of pages
-│   ├── transcript.ts      # Compact transcript rendering from session messages
+│   ├── transcript.ts      # Transcript rendering, split into ~60K-char chunks (never truncated)
 │   ├── job-runner.ts      # Shared detached runner (one background job at a time)
 │   ├── bootstrap-runner.ts# Bootstrap job: history sweep -> distillation
 │   ├── consolidate-runner.ts # Consolidate job: investigations -> topic promotion
@@ -59,13 +65,17 @@ src/
     ├── context-usage.ts   # context_usage tool definition
     ├── memory-recall.ts   # List/search/load wiki pages
     ├── memory-write.ts    # Validated page write (replace semantics, size caps)
-    └── memory-bootstrap.ts# Batch-distill historical sessions into the wiki
+    ├── memory-bootstrap.ts# Batch-distill historical sessions into the wiki
+    ├── memory-consolidate.ts # Promote investigation technique into topics (background)
+    ├── memory-status.ts   # Wiki health: counts, harvest state, index budget, duplicates
+    └── memory-prune.ts    # Duplicate report + confirmed page deletion (dry run by default)
 ```
 
 ## Architecture
 
 - **Plugin factory pattern**: `MemoryPlugin` is typed as `const MemoryPlugin: Plugin` — an async
-  function receiving `{ client, directory }` and returning `{ tool, event, hooks }` registrations.
+  function receiving `{ client, directory }` (plus optional per-plugin `options` from
+  opencode.json tuple entries) and returning `{ tool, event, hooks }` registrations.
 - **Tiny always-loaded surface**: the ONLY per-session cost is one system-prompt injection
   (derived TOC + recall rule + matching project overview, hard character budgets). All capture
   is out-of-band via child sessions (`client.session.create` with `parentID` + `session.prompt`).

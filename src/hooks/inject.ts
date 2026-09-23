@@ -25,7 +25,8 @@ export function getLastInjectedChars(): number {
  * 3. The matching Project overview when the session cwd is inside a
  *    documented project (deterministic code_path prefix match)
  *
- * This is the ONLY always-loaded cost of the plugin (~600-1500 tokens).
+ * This is the ONLY always-loaded cost of the plugin (index budgeted at
+ * TOC_CONTEXT_SHARE of the context window, plus the overview).
  * Everything else is pulled on demand via memory_recall.
  */
 export function createInjectHook(directory: string): Hooks["experimental.chat.system.transform"] {

@@ -58,6 +58,12 @@ These steps are written so that an OpenCode agent can execute them directly
 The repository previously lived at `omegaleon/opencode-memory`; that URL
 redirects here.
 
+**Already running this plugin on OpenCode 1.x and moving to 2.x?** Follow
+[UPGRADING-TO-OPENCODE-2.md](UPGRADING-TO-OPENCODE-2.md): backup, plugin
+update, config changes, the one-time Claude sign-in import, checks and
+rollback. **Staying on 1.x?** Pin `opencode-claude-auth@2.2.1`; the unpinned
+name now resolves to 3.x, which only loads on 2.x.
+
 ### Step 1 — Clone and build
 
 ```bash
@@ -332,6 +338,12 @@ fixture for every defect found in the wild.
 ## Changelog
 
 Newest first, stamped in UTC. See `git log` for full detail.
+
+### 2026-12-06T23:00Z — upgrade guide for OpenCode 2.x
+
+Added [UPGRADING-TO-OPENCODE-2.md](UPGRADING-TO-OPENCODE-2.md): step-by-step
+1.x → 2.4.x upgrade for local installs, with this plugin and
+opencode-claude-auth, including verification and rollback.
 
 ### 2026-12-06T21:15Z — drop the @opencode/plugin dev dependency
 

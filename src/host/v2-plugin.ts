@@ -1,4 +1,4 @@
-import type { Plugin } from "@opencode/plugin"
+import type { V2Context } from "./v2-api.js"
 import { createContextUsageTool } from "../tools/context-usage.js"
 import { createMemoryRecallTool } from "../tools/memory-recall.js"
 import { createMemoryWriteTool } from "../tools/memory-write.js"
@@ -18,7 +18,7 @@ import { createV2Host, registerDistillerAgent, registerV2Tools } from "./v2.js"
  * same tools, injection, compaction note and idle janitor as the 1.x entry,
  * through the 2.x domains. Returns the cleanup that stops the event stream.
  */
-export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
+export async function setupV2(ctx: V2Context): Promise<() => void> {
   // OpenCode 1.18.x bundles a preview of the 2.x plugin runtime and calls
   // setup() as well as server() on the same plugin. Its context has no
   // location/session/tool/event domains, so the 1.x entry does all the work

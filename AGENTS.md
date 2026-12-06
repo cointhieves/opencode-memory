@@ -129,8 +129,11 @@ src/
 
 ## SDK & Runtime
 
-- **SDKs**: `@opencode-ai/plugin` (1.x; `tool()` builder used at runtime ONLY in `host/v1.ts`)
-  and `@opencode/plugin@2.4.5` (2.x; types only). Both are devDependencies.
+- **SDKs**: `@opencode-ai/plugin` (1.x; `tool()` builder used at runtime ONLY in `host/v1.ts`).
+  The 2.x context is typed locally in `host/v2-api.ts` (copied from @opencode/plugin 2.4.5 .d.ts),
+  NOT via an @opencode/plugin devDependency: that package drags in npm's tooling (tar,
+  cross-spawn, glob, minimatch) with 23 security advisories. Add new 2.x members there from the
+  real .d.ts files (`npm i @opencode/plugin` in a scratch dir), never by guessing.
 - **Zod**: v4.1.8 (bundled by SDK) — note Zod v4 has API differences from v3.
 - **TypeScript**: v5.9.x, `strict: true`, target ES2022, module ESNext, moduleResolution bundler.
 - **Types**: `bun-types` is included in devDependencies (bun globals are available), but the

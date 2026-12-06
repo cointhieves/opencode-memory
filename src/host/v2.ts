@@ -1,4 +1,4 @@
-import type { Plugin } from "@opencode/plugin"
+import type { V2Context } from "./v2-api.js"
 import type { MemoryHost } from "./types.js"
 import { normalizeV2Messages } from "../lib/transcript-v2.js"
 import { openDb, getRawV2Messages } from "../lib/db.js"
@@ -13,14 +13,12 @@ import { DISTILL_SYSTEM, DISTILLER_AGENT, DISTILLER_DESCRIPTION } from "../lib/d
 export { DISTILLER_AGENT }
 
 /**
- * MemoryHost adapter for the OpenCode 2.x plugin API (@opencode/plugin).
- *
- * Only TYPES are imported from @opencode/plugin: `Plugin.define` is an
- * identity function, so nothing from the 2.x SDK is needed at runtime and
- * the plugin loads without it installed.
+ * MemoryHost adapter for the OpenCode 2.x plugin API. The context type is
+ * declared locally in ./v2-api.ts; nothing from the 2.x SDK is needed at
+ * build time or runtime.
  */
 
-type Ctx = Plugin.Context
+type Ctx = V2Context
 
 /** Model limits rarely change; re-read the model list at most this often */
 const MODEL_LIMIT_TTL_MS = 5 * 60_000

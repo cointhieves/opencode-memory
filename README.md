@@ -333,6 +333,13 @@ fixture for every defect found in the wild.
 
 Newest first, stamped in UTC. See `git log` for full detail.
 
+### 2026-12-06T21:15Z — drop the @opencode/plugin dev dependency
+
+It was only needed for TypeScript types, but installing it pulled in npm's
+own tooling (tar, cross-spawn, glob, minimatch), which had 23 open security
+advisories. The few 2.x types used are now declared in `src/host/v2-api.ts`.
+`npm install` is about 150 MB lighter; nothing changes at runtime.
+
 ### 2026-12-06T21:00Z — fix: bootstrap found 0 sessions on OpenCode 1.18.x
 
 OpenCode 1.18.x calls the 2.x `setup()` entry as well as `server()` (it bundles

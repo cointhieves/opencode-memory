@@ -1,4 +1,4 @@
-import type { Plugin } from "@opencode/plugin"
+import type { V2Context } from "./host/v2-api.js"
 import type { PluginInput } from "@opencode-ai/plugin"
 
 /**
@@ -23,7 +23,7 @@ import type { PluginInput } from "@opencode-ai/plugin"
 const plugin = {
   id: "opencode-memory",
 
-  async setup(ctx: Plugin.Context) {
+  async setup(ctx: V2Context) {
     const { setupV2 } = await import("./host/v2-plugin.js")
     return setupV2(ctx)
   },

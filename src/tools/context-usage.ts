@@ -1,8 +1,9 @@
-import { tool } from "@opencode-ai/plugin/tool"
+import { defineTool } from "./spec.js"
 import type { MemoryHost } from "../host/types.js"
 
 export function createContextUsageTool(host: MemoryHost) {
-  return tool({
+  return defineTool({
+    name: "context_usage",
     description:
       "Check current context window usage — returns token count, percentage used, and model context limit. " +
       "Call this to understand how much context remains before compaction.",

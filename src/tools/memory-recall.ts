@@ -1,4 +1,4 @@
-import { tool } from "@opencode-ai/plugin/tool"
+import { defineTool } from "./spec.js"
 import { listPages, readPage, serializePage, pageRevision } from "../lib/wiki.js"
 
 /** Cap tool output — recall must never become a context bomb */
@@ -6,7 +6,8 @@ const OUTPUT_CHAR_CAP = 20_000
 const MAX_SEARCH_RESULTS = 10
 
 export function createMemoryRecallTool() {
-  return tool({
+  return defineTool({
+    name: "memory_recall",
     description:
       "Recall knowledge from the persistent wiki. " +
       "With `page`, returns that page's full content (paths are shown in the [MEMORY] index). " +
@@ -14,22 +15,27 @@ export function createMemoryRecallTool() {
       "With neither, lists every page with its one-line description. " +
       "Use this before claiming you lack knowledge or access for a task.",
     args: {
-      page: tool.schema
-        .string()
-        .optional()
-        .describe("Page path relative to the wiki root, e.g. 'topics/s3-troubleshooting.md'."),
-      query: tool.schema
-        .string()
-        .optional()
-        .describe("Keywords to search across all pages (titles, descriptions, tags, bodies)."),
-      type: tool.schema
-        .enum(["Topic", "Project", "Investigation"])
-        .optional()
-        .describe("Restrict results to one page type."),
-      tag: tool.schema
-        .string()
-        .optional()
-        .describe("Restrict results to pages carrying this tag."),
+      page: {
+        type: "string",
+        optional: true,
+        description: "Page path relative to the wiki root, e.g. 'topics/s3-troubleshooting.md'.",
+      },
+      query: {
+        type: "string",
+        optional: true,
+        description: "Keywords to search across all pages (titles, descriptions, tags, bodies).",
+      },
+      type: {
+        type: "string",
+        enum: ["Topic", "Project", "Investigation"],
+        optional: true,
+        description: "Restrict results to one page type.",
+      },
+      tag: {
+        type: "string",
+        optional: true,
+        description: "Restrict results to pages carrying this tag.",
+      },
     },
     async execute(args) {
       // Load one page in full

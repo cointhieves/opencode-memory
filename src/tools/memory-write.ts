@@ -1,10 +1,11 @@
-import { tool } from "@opencode-ai/plugin/tool"
+import { defineTool } from "./spec.js"
 import type { WikiPage, PageType } from "../lib/wiki.js"
 import { readPage, writePage, pathFor, slugify, pageRevision, MAX_BODY_LINES } from "../lib/wiki.js"
 import { maybeCommit } from "../lib/git.js"
 
 export function createMemoryWriteTool() {
-  return tool({
+  return defineTool({
+    name: "memory_write",
     description:
       "Write a page to the persistent wiki. Use when the user says to memorize/save " +
       "something, or when you have durable reusable knowledge worth keeping " +
@@ -16,35 +17,40 @@ export function createMemoryWriteTool() {
       "and submit the full merged content. Never submit only the new fragment. " +
       `Body is capped at ${MAX_BODY_LINES} lines: distill, don't narrate.`,
     args: {
-      type: tool.schema
-        .enum(["Topic", "Investigation", "Project"])
-        .describe("Page type — determines where the page lives in the wiki."),
-      slug: tool.schema
-        .string()
-        .describe("Kebab-case page identifier, e.g. 's3-troubleshooting'. Reuse an existing slug to update that page."),
-      title: tool.schema.string().describe("Short human-readable title."),
-      description: tool.schema
-        .string()
-        .describe("ONE line (max 200 chars). Becomes this page's entry in the always-visible index — make it count."),
-      content: tool.schema
-        .string()
-        .describe(
-          "Full markdown body. For existing pages this REPLACES the body — merge old and new content before submitting."
-        ),
-      tags: tool.schema.string().optional().describe("Comma-separated lowercase tags."),
-      code_path: tool.schema
-        .string()
-        .optional()
-        .describe("Project pages only: absolute path of the code directory this page documents."),
-      expect_revision: tool.schema
-        .string()
-        .optional()
-        .describe(
+      type: {
+        type: "string",
+        enum: ["Topic", "Investigation", "Project"],
+        description: "Page type — determines where the page lives in the wiki.",
+      },
+      slug: {
+        type: "string",
+        description: "Kebab-case page identifier, e.g. 's3-troubleshooting'. Reuse an existing slug to update that page.",
+      },
+      title: { type: "string", description: "Short human-readable title." },
+      description: {
+        type: "string",
+        description: "ONE line (max 200 chars). Becomes this page's entry in the always-visible index — make it count.",
+      },
+      content: {
+        type: "string",
+        description:
+          "Full markdown body. For existing pages this REPLACES the body — merge old and new content before submitting.",
+      },
+      tags: { type: "string", optional: true, description: "Comma-separated lowercase tags." },
+      code_path: {
+        type: "string",
+        optional: true,
+        description: "Project pages only: absolute path of the code directory this page documents.",
+      },
+      expect_revision: {
+        type: "string",
+        optional: true,
+        description:
           "Revision string from the memory_recall output you merged against. " +
-            "Pass it whenever you are UPDATING an existing page: the write is rejected if the " +
-            "page changed in the meantime (the background janitor writes pages too), so your " +
-            "merge cannot silently discard someone else's content."
-        ),
+          "Pass it whenever you are UPDATING an existing page: the write is rejected if the " +
+          "page changed in the meantime (the background janitor writes pages too), so your " +
+          "merge cannot silently discard someone else's content.",
+      },
     },
     async execute(args) {
       const type = args.type as PageType

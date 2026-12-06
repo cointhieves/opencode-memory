@@ -373,7 +373,21 @@ Status: branch `v2-port` created.
   runners and tools take MemoryHost. Tests drive the core through the V1
   adapter with the mocked 1.x client; 96/96 green; sabotaging the adapter
   fails 3+ assertions; live on 1.18.34: 7 tools listed, context_usage works.
-- Next: step 2 (neutral tool spec table rendered to zod for V1).
+  Committed as e9ddabb.
+- Step 2 DONE (2026-12-06, uncommitted): `src/tools/spec.ts` (ToolSpec,
+  defineTool with inferred typed args, toJsonSchema). All 7 tools are specs;
+  `toV1Tools` in host/v1.ts renders them via zod. Rendered 1.x definitions
+  are byte-identical to before (zod JSON Schema snapshot diff). Suite 112/112;
+  new section asserts 1.x zod schema == 2.x JSON Schema per tool (sabotage
+  of enum rendering fails 4). Live on 1.18.34: 7 tools, memory_recall works.
+- RISK for step 3: host/v1.ts imports `@opencode-ai/plugin/tool` at RUNTIME
+  (value import of `tool`). Under 2.x that package may not resolve, which
+  would fail the whole module load. Fix in step 3: load the V1 adapter with a
+  dynamic import inside `server()`, keep the top-level module free of 1.x
+  value imports, and verify by loading dist/index.js with no
+  @opencode-ai/plugin installed.
+- Next: step 3 (V2 adapter: tools, context-hook injection, compaction hook,
+  session.idle subscription).
 - D1 Dual (1.x + 2.x) vs 2.x-only. Proposed: dual (other users on 1.x).
 - D2 Distillation in V2:
   (a) child session: create(parentID) + instructions.entry.put(system) +

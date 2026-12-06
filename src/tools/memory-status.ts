@@ -1,4 +1,4 @@
-import { tool } from "@opencode-ai/plugin/tool"
+import { defineTool } from "./spec.js"
 import {
   listPages,
   deriveTOC,
@@ -17,7 +17,8 @@ import { isGitRepo, getLastGitError } from "../lib/git.js"
 import { getLastInjectedChars } from "../hooks/inject.js"
 
 export function createMemoryStatusTool(directory: string) {
-  return tool({
+  return defineTool({
+    name: "memory_status",
     description:
       "Report the health of the persistent memory wiki: page counts by type, most " +
       "recently written pages, when this session was last harvested by the background " +

@@ -438,6 +438,48 @@ section("wiki location: plugin option, env precedence")
   process.env["OPENCODE_WIKI_DIR"] = envDir
 }
 
+section("tool specs: 1.x and 2.x hosts see the same tools (2026-12-06 port)")
+{
+  // Both hosts render one ToolSpec list: 1.x as zod via tool(), 2.x as JSON
+  // Schema via toJsonSchema(). Any drift between the two renderings means a
+  // tool behaves differently depending on the OpenCode version.
+  const { z } = await import("zod")
+  const { toJsonSchema } = await import(dist + "tools/spec.js")
+  const { toV1Tools } = await import(dist + "host/v1.js")
+  const factories = {
+    context_usage: (await import(dist + "tools/context-usage.js")).createContextUsageTool,
+    memory_recall: (await import(dist + "tools/memory-recall.js")).createMemoryRecallTool,
+    memory_write: (await import(dist + "tools/memory-write.js")).createMemoryWriteTool,
+    memory_bootstrap: (await import(dist + "tools/memory-bootstrap.js")).createMemoryBootstrapTool,
+    memory_consolidate: (await import(dist + "tools/memory-consolidate.js")).createMemoryConsolidateTool,
+    memory_status: (await import(dist + "tools/memory-status.js")).createMemoryStatusTool,
+    memory_prune: (await import(dist + "tools/memory-prune.js")).createMemoryPruneTool,
+  }
+  const specs = Object.values(factories).map((f) => f({}, "/tmp"))
+  check("every factory's spec name matches its tool", specs.every((s, i) => s.name === Object.keys(factories)[i]), specs.map((s) => s.name).join(","))
+
+  // Canonical form: no $schema, no empty `required`, sorted keys
+  const canon = (v) =>
+    Array.isArray(v) ? v.map(canon)
+    : v && typeof v === "object"
+      ? Object.fromEntries(Object.keys(v).sort()
+          .filter((k) => k !== "$schema" && !(k === "required" && Array.isArray(v[k]) && v[k].length === 0))
+          .map((k) => [k, canon(v[k])]))
+      : v
+  const v1 = toV1Tools(specs)
+  for (const spec of specs) {
+    const fromZod = JSON.stringify(canon(z.toJSONSchema(z.object(v1[spec.name].args))))
+    const fromSpec = JSON.stringify(canon(toJsonSchema(spec.args)))
+    check(`${spec.name}: 1.x zod schema == 2.x JSON Schema`, fromZod === fromSpec, `${fromZod}\n  vs ${fromSpec}`)
+    check(`${spec.name}: 1.x description is the spec's`, v1[spec.name].description === spec.description)
+  }
+
+  // The 1.x executor must pass args and the session ID through unchanged
+  const prune = v1["memory_prune"]
+  const out = await prune.execute({ page: "topics/does-not-exist.md" }, { sessionID: "ses_x" })
+  check("1.x executor reaches the spec's execute()", out === "No page found at: topics/does-not-exist.md", out)
+}
+
 // ───────────────────────── summary ─────────────────────────
 rmSync(wikiDir, { recursive: true, force: true })
 

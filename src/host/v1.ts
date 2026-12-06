@@ -1,7 +1,40 @@
 import type { Hooks, PluginInput } from "@opencode-ai/plugin"
+import { tool } from "@opencode-ai/plugin/tool"
+import type { ToolDefinition } from "@opencode-ai/plugin/tool"
 import type { MemoryHost } from "./types.js"
+import type { ToolSpec } from "../tools/spec.js"
 import type { TranscriptMessage } from "../lib/transcript.js"
 import { getContextUsage } from "../lib/context.js"
+
+/**
+ * Render a host-neutral ToolSpec as a 1.x tool: zod argument schemas built
+ * with `tool.schema`, execute() returning the spec's text unchanged.
+ */
+export function toV1Tool(spec: ToolSpec): ToolDefinition {
+  const args: Record<string, any> = {}
+  for (const [name, arg] of Object.entries(spec.args)) {
+    let schema: any =
+      arg.type === "string"
+        ? arg.enum
+          ? tool.schema.enum(arg.enum as [string, ...string[]])
+          : tool.schema.string()
+        : arg.type === "number"
+          ? tool.schema.number()
+          : tool.schema.boolean()
+    if (arg.optional) schema = schema.optional()
+    args[name] = schema.describe(arg.description)
+  }
+  return tool({
+    description: spec.description,
+    args,
+    execute: (callArgs, context) => spec.execute(callArgs as any, { sessionID: context.sessionID }),
+  })
+}
+
+/** Render every spec, keyed by tool name, for the 1.x `tool` hook */
+export function toV1Tools(specs: ToolSpec[]): Record<string, ToolDefinition> {
+  return Object.fromEntries(specs.map((spec) => [spec.name, toV1Tool(spec)]))
+}
 
 /**
  * Adapt a host-neutral session.idle handler to the 1.x `event` hook, which

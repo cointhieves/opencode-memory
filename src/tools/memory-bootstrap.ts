@@ -1,10 +1,11 @@
-import { tool } from "@opencode-ai/plugin/tool"
+import { defineTool } from "./spec.js"
 import type { MemoryHost } from "../host/types.js"
 import { startBootstrap, bootstrapStatus } from "../lib/bootstrap-runner.js"
 import { cancelJob } from "../lib/job-runner.js"
 
 export function createMemoryBootstrapTool(host: MemoryHost) {
-  return tool({
+  return defineTool({
+    name: "memory_bootstrap",
     description:
       "Seed the wiki from this machine's ENTIRE OpenCode session history. " +
       "Runs DETACHED: action=\"start\" kicks off a background run and returns " +
@@ -15,18 +16,22 @@ export function createMemoryBootstrapTool(host: MemoryHost) {
       "resumes where it left off. Idempotent — processed sessions are never redone. " +
       "Run on a fresh install to bootstrap memory.",
     args: {
-      action: tool.schema
-        .enum(["start", "status", "cancel"])
-        .optional()
-        .describe("start (default): begin a background run. status: instant progress report. cancel: stop the active run."),
-      limit: tool.schema
-        .number()
-        .optional()
-        .describe("start only: cap how many sessions this run processes. Default: all pending."),
-      min_messages: tool.schema
-        .number()
-        .optional()
-        .describe("start only: skip sessions with fewer messages than this. Default: 2 (skips empty shells only)."),
+      action: {
+        type: "string",
+        enum: ["start", "status", "cancel"],
+        optional: true,
+        description: "start (default): begin a background run. status: instant progress report. cancel: stop the active run.",
+      },
+      limit: {
+        type: "number",
+        optional: true,
+        description: "start only: cap how many sessions this run processes. Default: all pending.",
+      },
+      min_messages: {
+        type: "number",
+        optional: true,
+        description: "start only: skip sessions with fewer messages than this. Default: 2 (skips empty shells only).",
+      },
     },
     async execute(args, context) {
       const action = args.action ?? "start"

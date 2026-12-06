@@ -10,7 +10,7 @@ import { createInjectHook } from "./hooks/inject.js"
 import { createJanitorHook } from "./hooks/janitor.js"
 import { createCompactionHook } from "./hooks/compaction.js"
 import { setWikiDirOption } from "./lib/wiki.js"
-import { createV1Host, v1IdleEventHook } from "./host/v1.js"
+import { createV1Host, toV1Tools, v1IdleEventHook } from "./host/v1.js"
 
 /**
  * opencode-memory v2 — wiki-style persistent memory.
@@ -33,15 +33,15 @@ export const MemoryPlugin: Plugin = async ({ client, directory }, options?: Reco
   const host = createV1Host(client)
 
   return {
-    tool: {
-      context_usage: createContextUsageTool(host),
-      memory_recall: createMemoryRecallTool(),
-      memory_write: createMemoryWriteTool(),
-      memory_bootstrap: createMemoryBootstrapTool(host),
-      memory_consolidate: createMemoryConsolidateTool(host, directory),
-      memory_status: createMemoryStatusTool(directory),
-      memory_prune: createMemoryPruneTool(),
-    },
+    tool: toV1Tools([
+      createContextUsageTool(host),
+      createMemoryRecallTool(),
+      createMemoryWriteTool(),
+      createMemoryBootstrapTool(host),
+      createMemoryConsolidateTool(host, directory),
+      createMemoryStatusTool(directory),
+      createMemoryPruneTool(),
+    ]),
 
     // Background janitor: harvest transcript deltas on session.idle
     event: v1IdleEventHook(createJanitorHook(host, directory)),

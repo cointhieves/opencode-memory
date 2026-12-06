@@ -1,9 +1,10 @@
-import { tool } from "@opencode-ai/plugin/tool"
+import { defineTool } from "./spec.js"
 import { listPages, readPage, deletePage, findDuplicates, serializePage } from "../lib/wiki.js"
 import { maybeCommit } from "../lib/git.js"
 
 export function createMemoryPruneTool() {
-  return tool({
+  return defineTool({
+    name: "memory_prune",
     description:
       "Report duplicate/overlapping wiki pages, and delete a page once the user has " +
       "approved it. DRY RUN BY DEFAULT: called without confirm=true it only reports " +
@@ -13,14 +14,16 @@ export function createMemoryPruneTool() {
       "confirm=true. Typical cleanup: merge two duplicate pages with memory_write, " +
       "then prune the leftover.",
     args: {
-      page: tool.schema
-        .string()
-        .optional()
-        .describe("Page to inspect/delete, e.g. 'projects/jira-remindme-overview/overview.md'. Omit to list duplicates only."),
-      confirm: tool.schema
-        .boolean()
-        .optional()
-        .describe("Set true ONLY after the user has explicitly approved deleting this page. Default false = dry run."),
+      page: {
+        type: "string",
+        optional: true,
+        description: "Page to inspect/delete, e.g. 'projects/jira-remindme-overview/overview.md'. Omit to list duplicates only.",
+      },
+      confirm: {
+        type: "boolean",
+        optional: true,
+        description: "Set true ONLY after the user has explicitly approved deleting this page. Default false = dry run.",
+      },
     },
     async execute(args) {
       // No page given: report duplicate candidates

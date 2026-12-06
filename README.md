@@ -77,8 +77,28 @@ Any other clone location works — adjust the paths below to match.
 
 ### Step 2 — Register the plugin
 
-Edit `~/.config/opencode/opencode.json` and add the built plugin to the `plugin`
-array. **APPEND to the array — do not replace it.** Removing existing entries
+The same build works on **OpenCode 2.x** and on **OpenCode 1.x from 1.18.29**
+(the first 1.x release that loads the combined `setup()`/`server()` plugin
+shape). Check with `opencode --version`. The registration differs:
+
+**OpenCode 2.x** — add the plugin *directory* (not `dist/index.js`; 2.x skips
+configured file paths and resolves the entry from `package.json`) to the
+`plugins` array, using the object form for options:
+
+```json
+{
+  "plugins": [
+    "existing-plugin-keep-me",
+    { "package": "/home/YOUR_USER/opencode-memory", "options": { "wikiDir": "/data/wiki" } }
+  ]
+}
+```
+
+Without options, the plain string `"/home/YOUR_USER/opencode-memory"` works.
+Leave out `options` to keep the wiki at `~/wiki`.
+
+**OpenCode 1.x** — edit `~/.config/opencode/opencode.json` and add the built
+plugin to the `plugin` array. **APPEND to the array — do not replace it.** Removing existing entries
 silently disables other plugins (this exact mistake once disabled a previous
 version of this plugin for months).
 
@@ -182,6 +202,19 @@ Optional; the plugin works identically without it.
   `memory_bootstrap` run.
 - **No `[MEMORY]` block in sessions** — the TOC is only injected once the wiki
   has at least one page.
+- **1.x: "Path plugin ... must export id" or "Plugin export is not a
+  function"** — the OpenCode 1.x release is older than 1.18.29 and cannot load
+  the combined 1.x/2.x entry point. Upgrade OpenCode, or pin the plugin to
+  commit `7e335f9` (the last 1.x-only build).
+- **2.x: janitor never harvests after `opencode run`** — expected. A one-shot
+  `opencode run` closes its location as soon as the turn ends, which stops the
+  harvest it just started (1.x lost the tail of short-lived sessions the same
+  way). Interactive sessions are harvested normally; anything missed is picked
+  up by the next `memory_bootstrap`.
+- **2.x: archived "memory: distillation" sessions** — these are the
+  distiller's child sessions. They run as the hidden, tool-less
+  `opencode-memory-distiller` agent and are archived so they stay out of the
+  session list.
 
 ## Tools
 
@@ -299,6 +332,34 @@ fixture for every defect found in the wild.
 ## Changelog
 
 Newest first, stamped in UTC. See `git log` for full detail.
+
+### 2026-12-06T19:30Z — OpenCode 2.x support (same build runs on 1.x)
+
+One default export serves both generations: OpenCode 2.x calls `setup(ctx)`,
+OpenCode 1.x (1.18.29+) calls `server()`. Each entry loads only its own
+adapter, so neither SDK has to be installed for the other. Tools are declared
+once and rendered per host; a test asserts the 1.x and 2.x schemas match.
+1.x behaviour is unchanged (tool definitions are byte-identical to the
+previous build).
+
+Verified against a live, isolated OpenCode 2.4.5 with a copy of a real
+session database. What 2.x needed beyond a straight port:
+
+- **History comes from the database.** 2.x's `session.context` returns only
+  the post-compaction context, which would have dropped everything between a
+  harvest and a compaction. The janitor and bootstrap read `session_v2`,
+  `session_message` and `session_part` instead (2.x migrates 1.x sessions into
+  these on first start and keeps their IDs, so nothing is redistilled).
+- **End-of-turn trigger.** 2.4.5 never emits `session.idle`; the janitor
+  listens for `session.execution.succeeded/failed/interrupted`.
+- **Distiller children are no longer sub-sessions.** A 2.x session with a
+  parent is a subagent whose reply is posted into the parent, which started an
+  extra turn in the user's session. Children have no parent and are archived.
+- **Distiller children run as a hidden agent with no tools.** On the default
+  `build` agent, a child treated the transcript as instructions: it answered
+  the question quoted in it, and once made 37 tool calls in the repository,
+  including a build and a git commit. `opencode-memory-distiller` replaces the
+  system prompt with the distiller prompt and denies every tool.
 
 ### 2026-09-23 — health review: silent-loss fixes, wikiDir option
 

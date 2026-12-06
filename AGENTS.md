@@ -44,7 +44,11 @@ suite that hangs usually means a timer was left uncleared.
 
 ```
 src/
-├── index.ts               # Plugin entry point, exports MemoryPlugin (default)
+├── index.ts               # Default export { id, setup (2.x), server (1.x) } — no named exports
+├── host/
+│   ├── types.ts           # MemoryHost: everything the core needs from OpenCode
+│   ├── v1.ts / v1-plugin.ts  # OpenCode 1.x adapter + entry (zod tools, event/system hooks)
+│   └── v2.ts / v2-plugin.ts  # OpenCode 2.x adapter + entry (ctx domains, distiller agent)
 ├── hooks/
 │   ├── inject.ts          # Derived TOC + recall rule + project overview injection
 │   ├── janitor.ts         # session.idle → out-of-band transcript distillation
@@ -54,6 +58,7 @@ src/
 │   ├── redact.ts          # Narrow credential redaction applied at the write choke point
 │   ├── distill.ts         # Child-session distillation + read-merge-rewrite of pages
 │   ├── transcript.ts      # Transcript rendering, split into ~60K-char chunks (never truncated)
+│   ├── transcript-v2.ts   # 2.x message union -> transcript shape
 │   ├── job-runner.ts      # Shared detached runner (one background job at a time)
 │   ├── bootstrap-runner.ts# Bootstrap job: history sweep -> distillation
 │   ├── consolidate-runner.ts # Consolidate job: investigations -> topic promotion
@@ -62,6 +67,7 @@ src/
 │   ├── git.ts             # Optional git commit of wiki writes (no-op without .git)
 │   └── context.ts         # getContextUsage() — queries messages + config.providers
 └── tools/
+    ├── spec.ts            # Host-neutral ToolSpec, defineTool(), toJsonSchema()
     ├── context-usage.ts   # context_usage tool definition
     ├── memory-recall.ts   # List/search/load wiki pages
     ├── memory-write.ts    # Validated page write (replace semantics, size caps)
@@ -73,9 +79,16 @@ src/
 
 ## Architecture
 
-- **Plugin factory pattern**: `MemoryPlugin` is typed as `const MemoryPlugin: Plugin` — an async
-  function receiving `{ client, directory }` (plus optional per-plugin `options` from
-  opencode.json tuple entries) and returning `{ tool, event, hooks }` registrations.
+- **Dual-host entry point**: `src/index.ts` default-exports `{ id, setup, server }`. OpenCode
+  2.x calls `setup(ctx)` → `host/v2-plugin.ts`; OpenCode 1.x (1.18.29+) calls
+  `server(input, options)` → `host/v1-plugin.ts`. Each is a dynamic import, so the other
+  generation's SDK is never loaded. Do NOT add named exports to `src/index.ts` (older 1.x
+  loaders call every export as a plugin), and never import a value from `@opencode/plugin`
+  (types only — `Plugin.define` is an identity function).
+- **Host adapter**: lib/, hooks/ and tools/ depend only on `MemoryHost` (`host/types.ts`).
+  `host/v1.ts` and `host/v2.ts` implement it. Tools are host-neutral `ToolSpec`s
+  (`tools/spec.ts`) rendered to zod for 1.x (`toV1Tools`) and JSON Schema for 2.x
+  (`registerV2Tools`); the suite asserts both renderings match.
 - **Tiny always-loaded surface**: the ONLY per-session cost is one system-prompt injection
   (derived TOC + recall rule + matching project overview, hard character budgets). All capture
   is out-of-band via child sessions (`client.session.create` with `parentID` + `session.prompt`).
@@ -91,13 +104,27 @@ src/
 - **No classes**: Everything is plain functions and interfaces.
 - **Tool definitions**: Use `tool()` from `@opencode-ai/plugin/tool` with `tool.schema` (Zod v4)
   for argument schemas.
-- **Hook names**: `event` (session.idle janitor), `experimental.chat.system.transform`
-  (injection), `experimental.session.compacting` (last-ditch capture).
+- **Hook names**: 1.x: `event` (session.idle janitor), `experimental.chat.system.transform`
+  (injection), `experimental.session.compacting` (last-ditch capture). 2.x:
+  `ctx.event.subscribe` on `session.execution.succeeded|failed|interrupted` (2.4.5 never
+  emits `session.idle`), `ctx.session.hook("context")` (injection + tool stripping for
+  distiller children), `ctx.session.hook("compaction")`.
+- **2.x facts verified live on 2.4.5 (do not "simplify" these away)**:
+  - `session.context` returns only post-compaction context → history is read from
+    opencode.db (`session_v2`/`session_message`/`session_part`; parts win over inline
+    `data.content`). `setHistorySchema()` follows the HOST, not table presence.
+  - A child session with `parentID` is a subagent whose reply is posted into the parent
+    (user's) session → distiller children have no parent and are archived.
+  - On the default `build` agent a child obeyed the transcript (once 37 tool calls + a git
+    commit in the repo) → children run as hidden agent `opencode-memory-distiller`
+    (system = `DISTILL_SYSTEM`, permissions deny `*`), and the context hook strips tools.
+  - `opencode run` shuts its location down right after the turn, cancelling a janitor
+    harvest started at that turn's end; interactive sessions are unaffected.
 
 ## SDK & Runtime
 
-- **SDK**: `@opencode-ai/plugin@1.2.10` — provides `Plugin`, `Hooks`, `PluginInput` types and
-  the `tool()` builder. Import tool builder from `@opencode-ai/plugin/tool`.
+- **SDKs**: `@opencode-ai/plugin` (1.x; `tool()` builder used at runtime ONLY in `host/v1.ts`)
+  and `@opencode/plugin@2.4.5` (2.x; types only). Both are devDependencies.
 - **Zod**: v4.1.8 (bundled by SDK) — note Zod v4 has API differences from v3.
 - **TypeScript**: v5.9.x, `strict: true`, target ES2022, module ESNext, moduleResolution bundler.
 - **Types**: `bun-types` is included in devDependencies (bun globals are available), but the
@@ -235,14 +262,15 @@ const filePath = (state.input as any).filePath
 
 ### Adding a new tool
 
-1. Create `src/tools/my-tool.ts` with a `createMyTool` factory function
-2. Import `tool` from `@opencode-ai/plugin/tool`; define args with `tool.schema` (Zod v4)
-3. Register it in `src/index.ts` under the `tool` object
+1. Create `src/tools/my-tool.ts` with a `createMyTool` factory returning `defineTool({ name,
+   description, args, execute })` from `./spec.js` (string/number/boolean args, optional enums)
+2. Add it to the tool lists in BOTH `host/v1-plugin.ts` and `host/v2-plugin.ts`
+3. Add it to the factory table in the "tool specs" section of `test/run.mjs`
 4. Run `npm run typecheck` to verify
 
 ### Adding a new hook
 
-1. Create or extend a file in `src/hooks/`
-2. Export a `createXHook` factory that returns the appropriate `Hooks["experimental.*"]` type
-3. Wire it up in `src/index.ts`
-4. The hook receives `(input, output)` — mutate `output` to inject context
+1. Create or extend a file in `src/hooks/` with host-neutral logic (no SDK types)
+2. Wire it into BOTH hosts: the 1.x hook in `host/v1-plugin.ts` (receives `(input, output)`),
+   and the 2.x equivalent in `host/v2-plugin.ts` (`ctx.session.hook(...)`, one mutable event)
+3. Cover both wirings in `test/run.mjs` (see the "1.x entry" and "2.x entry" sections)

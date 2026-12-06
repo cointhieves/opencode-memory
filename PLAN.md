@@ -374,7 +374,7 @@ Status: branch `v2-port` created.
   adapter with the mocked 1.x client; 96/96 green; sabotaging the adapter
   fails 3+ assertions; live on 1.18.34: 7 tools listed, context_usage works.
   Committed as e9ddabb.
-- Step 2 DONE (2026-12-06, uncommitted): `src/tools/spec.ts` (ToolSpec,
+- Step 2 DONE (2026-12-06): `src/tools/spec.ts` (ToolSpec,
   defineTool with inferred typed args, toJsonSchema). All 7 tools are specs;
   `toV1Tools` in host/v1.ts renders them via zod. Rendered 1.x definitions
   are byte-identical to before (zod JSON Schema snapshot diff). Suite 112/112;
@@ -399,19 +399,34 @@ Status: branch `v2-port` created.
   + instructions.entry.put(system) + prompt + wait + context (last assistant
   after our prompt), interrupt on timeout. 2.x messages normalized to the
   transcript shape. Suite 150/150; 4 sabotages each caught.
-- OPEN QUESTIONS for live 2.x test (step 6): (1) does session.context return
-  full history or only post-compaction context? (no message.list in plugin
-  ctx); (2) does a child created with parentID report back into the PARENT
-  (user's) session when it goes idle? If yes, drop parentID and rely on
-  pluginSessions; (3) real message/token shapes vs generated types.
-- D1 Dual (1.x + 2.x) vs 2.x-only. Proposed: dual (other users on 1.x).
-- D2 Distillation in V2:
-  (a) child session: create(parentID) + instructions.entry.put(system) +
-      prompt + wait + read reply via context. Keeps multi-turn merge exactly
-      as today. Proposed.
-  (b) `ctx.experimental.generate.text` — no child sessions at all, but
-      one-shot and experimental; merge prompt must resend content.
-- D3 Branch: work on a `v2-port` branch, merge to main after step 7.
+  Committed as 86460c7.
+- Steps 5+6 DONE (2026-12-06, 29ac234): isolated live test on 2.4.5 (binary
+  + XDG dirs + copy of opencode.db + clone of the wiki under
+  ~/.cache/oc2; auth via `opencode auth login anthropic --method
+  claude-code` with opencode-claude-auth 3.0.1). Answers:
+  (1) session.context is post-compaction only -> history read from
+      session_v2/session_message/session_part (parts win over data.content).
+  (2) YES, a parentID child posts <background-result> into the parent and
+      starts a new turn there -> children have no parent, archived.
+  (3) shapes match generated types; verbatim rows saved as
+      test/fixtures/v2-session-rows.json.
+  (4) NEW: 2.4.5 never emits session.idle -> session.execution.* events.
+  (5) NEW, SERIOUS: a child on the build agent obeyed the transcript (37 tool
+      calls in /code/opencode-memory incl. npm build + git commit as Leon;
+      commit was soft-reset, nothing pushed). Fix: hidden agent
+      opencode-memory-distiller (system = DISTILL_SYSTEM, deny *), context
+      hook strips tools. Live: janitor harvest wrote + merged + redacted a
+      page; bootstrap limit=2 distilled 2 sessions from v2 tables.
+  (6) `opencode run` shuts the location down right after the turn, so a
+      janitor started at its end is cancelled (1.x had the same tail loss).
+- Step 7 DONE: 1.18.34 live — 7 tools, wikiDir option, injection 43,369
+  chars; suite 165/165.
+- Step 8 DONE: README (2.x `plugins` directory form, troubleshooting,
+  changelog), AGENTS.md (dual host, verified 2.x facts).
+- OPEN for user: (a) 1.x distiller children ALSO run the build agent with
+  tools (same latent hazard; no incident seen on 1.x); (b) merge v2-port ->
+  main and push; (c) delete ~/.cache/oc2 scratch (~1.3 GB, holds a copy of
+  credentials); (d) actual upgrade of box 1.
 
 ### Not in scope
 - opencode-graph (user is dropping it).

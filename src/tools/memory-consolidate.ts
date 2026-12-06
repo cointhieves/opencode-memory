@@ -1,9 +1,9 @@
 import { tool } from "@opencode-ai/plugin/tool"
-import type { PluginInput } from "@opencode-ai/plugin"
+import type { MemoryHost } from "../host/types.js"
 import { startConsolidate, consolidateStatus } from "../lib/consolidate-runner.js"
 import { cancelJob } from "../lib/job-runner.js"
 
-export function createMemoryConsolidateTool(client: PluginInput["client"], directory: string) {
+export function createMemoryConsolidateTool(host: MemoryHost, directory: string) {
   return tool({
     description:
       "Harvest reusable technique out of existing Investigation pages into Topic pages. " +
@@ -32,7 +32,7 @@ export function createMemoryConsolidateTool(client: PluginInput["client"], direc
       const action = args.action ?? "start"
       if (action === "status") return consolidateStatus()
       if (action === "cancel") return cancelJob()
-      return startConsolidate(client, context.sessionID, directory, {
+      return startConsolidate(host, context.sessionID, directory, {
         limit: args.limit,
         page: args.page,
       })

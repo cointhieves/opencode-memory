@@ -1,15 +1,14 @@
 import { tool } from "@opencode-ai/plugin/tool"
-import type { PluginInput } from "@opencode-ai/plugin"
-import { getContextUsage } from "../lib/context.js"
+import type { MemoryHost } from "../host/types.js"
 
-export function createContextUsageTool(client: PluginInput["client"]) {
+export function createContextUsageTool(host: MemoryHost) {
   return tool({
     description:
       "Check current context window usage — returns token count, percentage used, and model context limit. " +
       "Call this to understand how much context remains before compaction.",
     args: {},
     async execute(_args, context) {
-      const info = await getContextUsage(client, context.sessionID)
+      const info = await host.getContextUsage(context.sessionID)
 
       if (!info) {
         return "Unable to retrieve context usage. No assistant messages with token data found."

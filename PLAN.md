@@ -282,3 +282,107 @@ and write the same pages, so concurrent runs would race merges). Janitor
 pauses on isJobRunning(). Both tools expose action=start|status|cancel.
 RULE FOR FUTURE WORK: any tool doing more than one LLM round-trip must run
 through job-runner, never inline.
+
+---
+
+## OPENCODE 2.x PORT (started 2026-12-06) — STATUS: PLAN, AWAITING APPROVAL
+
+### Why
+OpenCode 2.x (v2.4.5, 2026-12-04) rewrote the plugin API; 1.x plugins do not
+load. Box 1 runs opencode 1.18.34. Goal: one package that loads on BOTH 1.x
+(>=1.18.29) and 2.x, with zero capability loss, so other users are not forced
+to upgrade in lockstep.
+
+Sources: https://opencode.ai/docs/migrate-v1/ ,
+https://opencode.ai/docs/build/plugins/migrate-v1 ,
+https://opencode.ai/docs/build/plugins/server , types from
+`@opencode/plugin@2.4.5` / `@opencode/client` (generated types.d.ts).
+
+### V1 surface used today -> V2 equivalent
+| V1 (today)                                   | V2                                                          |
+|----------------------------------------------|-------------------------------------------------------------|
+| `export const MemoryPlugin: Plugin` fn        | `Plugin.define({ id: "opencode-memory", setup(ctx) })`      |
+| options 2nd arg (`wikiDir`)                  | `ctx.options.wikiDir`                                       |
+| `directory`                                  | `ctx.location.directory`                                    |
+| `tool: {...}` with zod `tool()`              | `ctx.tool.transform(e => e.add({ input: JSONSchema, ... }))`|
+|   returns string                             |   returns `{ content: string }`; ctx has `sessionID`        |
+| `event` hook, `session.idle`,                | `ctx.event.subscribe({ types: ["session.idle"] })`,         |
+|   `properties.sessionID`                     |   `event.data.sessionID`; abort in setup cleanup            |
+| `experimental.chat.system.transform`         | `ctx.session.hook("context")`, push `{type:"text",text}`    |
+|   `input.model.limit.context`                |   only `event.model` ref -> look up limit via `ctx.model`   |
+| `experimental.session.compacting` ctx push   | `ctx.session.hook("compaction")`, push to `event.system`    |
+| `client.session.get` (`parentID`)            | `ctx.session.get({ sessionID })` (`parentID` still exists)  |
+| `client.session.messages` (info+parts)       | `ctx.session.context({ sessionID })` — NEW message union    |
+|                                              |   (User/Assistant/Shell/Compaction/...), not info+parts     |
+| `client.config.providers()` context limit    | `ctx.model.list()` / model info `limit.context`             |
+| `client.session.create({body:{parentID}})`   | `ctx.session.create({ parentID, title, model? })`           |
+| `client.session.prompt({system, parts})`     | `ctx.session.prompt` has NO `system` field and returns the  |
+|   returns reply parts                        |   inbox item, not the reply -> see Decision D2              |
+| `client.session.abort`                       | `ctx.session.interrupt({ sessionID })`                      |
+| bootstrap: bun:sqlite on opencode.db         | UNVERIFIED for 2.x — path/schema must be checked (step 5)   |
+
+### Architecture: host adapter
+Add `src/host/` with one interface the core depends on:
+```
+interface MemoryHost {
+  directory: string
+  getSession(id): Promise<{ parentID?: string } | null>
+  getTranscriptMessages(id): Promise<TranscriptMessage[] | null>  // normalized
+  getContextUsage(id): Promise<ContextInfo | null>
+  contextLimitFor(model): Promise<number>
+  runDistillSession(opts): Promise<DistillChannel | null> // create child,
+      // prompt(system,text) -> reply text, follow-up prompt, abort
+}
+```
+- `src/host/v1.ts` wraps the current client calls (behavior unchanged).
+- `src/host/v2.ts` wraps `ctx`.
+- `lib/*`, `hooks/*`, `tools/*` stop importing `@opencode-ai/plugin` types
+  except at the edge. Tool definitions become a neutral spec table
+  (name, description, JSON-schema args, execute) rendered to zod for V1 and to
+  JSON Schema for V2, so descriptions/behavior cannot drift between hosts.
+- `src/index.ts` default export = `{ ...Plugin.define({id, setup}), server }`
+  (documented dual-export shape; V1 calls `server()`, V2 calls `setup()`).
+  Supported on 1.18.29+ — box 1 is 1.18.34. Older 1.x: keep the named
+  `MemoryPlugin` export so the function-style load still works (verify).
+
+### Build order (one step at a time, each reviewed before the next)
+1. Host adapter + V1 adapter only. Pure refactor, zero behavior change.
+   Existing 96-assertion suite must pass unchanged (mockClient -> mock host).
+2. Neutral tool spec table; V1 rendering. Suite + `opencode debug agent build
+   | grep memory_` lists 7 tools on 1.18.34.
+3. V2 adapter: tools, `context` hook injection (TOC + idempotence guard on
+   `event.system`), compaction hook, `session.idle` subscription with cleanup.
+4. V2 distillation channel (Decision D2) + transcript normalizer for the new
+   message union (text, tool calls, shell, compaction summaries).
+5. V2 bootstrap: verify where 2.x keeps session history (db path, tables);
+   adapt `db.ts` or switch bootstrap to `ctx.session.list` + `context`.
+6. Isolated V2 smoke test WITHOUT touching box 1's v1 install: v2 binary in a
+   scratch dir, XDG_CONFIG/DATA/STATE/CACHE pointed at scratch, scratch wiki
+   copy. Verify: tools listed, index injected, recall/write work, janitor
+   harvests a session, bootstrap sees history.
+7. Regression run on 1.18.34 again (dual export must not break V1).
+8. Docs: README install for both (`plugin` vs `plugins` object form;
+   V2 local paths must be DIRECTORIES -> `/code/opencode-memory/dist`? verify),
+   AGENTS.md SDK section, README changelog entry.
+
+### Decisions — APPROVED 2026-12-06: D1 dual (short term), D2 (a), D3 yes
+Status: branch `v2-port` created.
+- Step 1 DONE (2026-12-06, uncommitted): `src/host/types.ts` (MemoryHost),
+  `src/host/v1.ts` (createV1Host + v1IdleEventHook). distill, janitor (now a
+  neutral `(sessionID) => Promise<void>` handler), bootstrap/consolidate
+  runners and tools take MemoryHost. Tests drive the core through the V1
+  adapter with the mocked 1.x client; 96/96 green; sabotaging the adapter
+  fails 3+ assertions; live on 1.18.34: 7 tools listed, context_usage works.
+- Next: step 2 (neutral tool spec table rendered to zod for V1).
+- D1 Dual (1.x + 2.x) vs 2.x-only. Proposed: dual (other users on 1.x).
+- D2 Distillation in V2:
+  (a) child session: create(parentID) + instructions.entry.put(system) +
+      prompt + wait + read reply via context. Keeps multi-turn merge exactly
+      as today. Proposed.
+  (b) `ctx.experimental.generate.text` — no child sessions at all, but
+      one-shot and experimental; merge prompt must resend content.
+- D3 Branch: work on a `v2-port` branch, merge to main after step 7.
+
+### Not in scope
+- opencode-graph (user is dropping it).
+- Converting box 1's opencode.json to native V2 shape (do at actual upgrade).

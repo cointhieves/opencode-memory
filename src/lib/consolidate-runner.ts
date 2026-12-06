@@ -1,4 +1,4 @@
-import type { PluginInput } from "@opencode-ai/plugin"
+import type { MemoryHost } from "../host/types.js"
 import { listPages, readPage } from "./wiki.js"
 import { distillTranscript } from "./distill.js"
 import { readState, writeState } from "./state.js"
@@ -31,7 +31,7 @@ function buildSource(relPath: string, title: string, body: string): string {
  * been mined for reusable technique. Returns a user-facing message.
  */
 export function startConsolidate(
-  client: PluginInput["client"],
+  host: MemoryHost,
   parentSessionID: string,
   directory: string,
   opts: { limit?: number; page?: string }
@@ -59,7 +59,7 @@ export function startConsolidate(
   const worker = async (item: JobItem): Promise<JobItemResult> => {
     const investigation = byPath.get(item.id)!
 
-    const report = await distillTranscript(client, {
+    const report = await distillTranscript(host, {
       transcript: buildSource(investigation.relPath, investigation.title, investigation.body),
       directory,
       parentSessionID,

@@ -1,5 +1,5 @@
 import { basename } from "node:path"
-import type { PluginInput } from "@opencode-ai/plugin"
+import type { MemoryHost } from "../host/types.js"
 import type { WikiPage, PageType } from "./wiki.js"
 import {
   listPages,
@@ -113,7 +113,7 @@ interface ParsedBlock {
  * Returns null if the child session could not be created or never answered.
  */
 export async function distillTranscript(
-  client: PluginInput["client"],
+  host: MemoryHost,
   opts: {
     transcript: string
     directory: string
@@ -131,14 +131,12 @@ export async function distillTranscript(
 
     // Child session keeps distillation out of the user's context entirely.
     // parentID makes it a sub-session (not shown in the main session list).
-    const { data: child } = await client.session.create({
-      body: {
-        parentID: opts.parentSessionID,
-        title: "memory: distillation",
-      },
+    const childID = await host.createChildSession({
+      parentID: opts.parentSessionID,
+      title: "memory: distillation",
     })
-    if (!child?.id) return null
-    opts.onPluginSession?.(child.id)
+    if (!childID) return null
+    opts.onPluginSession?.(childID)
 
     const userPrompt =
       (toc ? `EXISTING WIKI INDEX (update these instead of duplicating):\n${toc}\n\n` : "") +
@@ -149,7 +147,7 @@ export async function distillTranscript(
       `SESSION WORKING DIRECTORY: ${opts.directory}\n\n` +
       `TRANSCRIPT:\n${opts.transcript}`
 
-    const reply = await promptWithTimeout(client, child.id, DISTILL_SYSTEM, userPrompt)
+    const reply = await promptWithTimeout(host, childID, DISTILL_SYSTEM, userPrompt)
     if (reply == null) return null
     if (/NOTHING TO SAVE/.test(reply)) return { written: [], skipped: [], redacted: [] }
 
@@ -164,8 +162,8 @@ export async function distillTranscript(
         // Read-merge-rewrite: same child session already has the new content
         // in context; give it the current page and ask for the full merge.
         const mergeReply = await promptWithTimeout(
-          client,
-          child.id,
+          host,
+          childID,
           DISTILL_SYSTEM,
           MERGE_INSTRUCTION + pageToBlockText(existing, block.type, block.slug)
         )
@@ -223,8 +221,8 @@ export async function distillTranscript(
           if (attempt === WRITE_RETRIES) break
 
           const fixReply = await promptWithTimeout(
-            client,
-            child.id,
+            host,
+            childID,
             DISTILL_SYSTEM,
             `The page you produced was REJECTED: ${lastError}\n\n` +
               `Output the SAME page again as a page block, corrected. Do NOT abandon ` +
@@ -357,7 +355,7 @@ function resolveRelPath(block: ParsedBlock): string {
 
 /** Prompt a session and return concatenated text parts, or null on timeout/failure */
 async function promptWithTimeout(
-  client: PluginInput["client"],
+  host: MemoryHost,
   sessionID: string,
   system: string,
   text: string
@@ -366,13 +364,7 @@ async function promptWithTimeout(
   let timedOut = false
   try {
     const result = await Promise.race([
-      client.session.prompt({
-        path: { id: sessionID },
-        body: {
-          system,
-          parts: [{ type: "text", text }],
-        },
-      }),
+      host.promptSession(sessionID, system, text),
       new Promise<null>((resolve) => {
         timer = setTimeout(() => {
           timedOut = true
@@ -383,18 +375,10 @@ async function promptWithTimeout(
     if (timedOut) {
       // Stop the child from generating on after we have given up on it —
       // otherwise it keeps burning tokens and holds the provider slot.
-      try {
-        await client.session.abort({ path: { id: sessionID } })
-      } catch {}
+      await host.abortSession(sessionID)
       return null
     }
-    if (!result || !("data" in result) || !result.data) return null
-
-    const parts = (result.data as any).parts ?? []
-    const texts = parts
-      .filter((p: any) => p.type === "text" && typeof p.text === "string")
-      .map((p: any) => p.text)
-    return texts.length > 0 ? texts.join("\n") : null
+    return result
   } catch {
     return null
   } finally {

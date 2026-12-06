@@ -269,7 +269,11 @@ check("no code_path dupes remain", !wiki.findDuplicates().some((g) => g.reason.i
 // ───────────────────────── distillation merges ─────────────────────────
 section("distill: failed merge never overwrites an existing page (2026-09-23 review)")
 
-const { distillTranscript } = await import(dist + "lib/distill.js")
+const { distillTranscript: distillWithHost } = await import(dist + "lib/distill.js")
+const { createV1Host, v1IdleEventHook } = await import(dist + "host/v1.js")
+// The core takes a host-neutral MemoryHost; these tests drive it through the
+// OpenCode 1.x adapter with a mocked 1.x client, exactly as the plugin does.
+const distillTranscript = (client, opts) => distillWithHost(createV1Host(client), opts)
 
 /**
  * Minimal stand-in for the SDK client: session.create returns a child ID,
@@ -363,7 +367,8 @@ check("short session is one chunk without a part header", (guard("short", () => 
 
 section("janitor: partial harvest advances the cursor only over what was captured")
 
-const { createJanitorHook, tokenGrowth } = await import(dist + "hooks/janitor.js")
+const { createJanitorHook: createNeutralJanitor, tokenGrowth } = await import(dist + "hooks/janitor.js")
+const createJanitorHook = (client, dir) => v1IdleEventHook(createNeutralJanitor(createV1Host(client), dir))
 const state = await import(dist + "lib/state.js")
 
 function janitorClient(replies) {

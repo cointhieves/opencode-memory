@@ -1,9 +1,9 @@
 import { tool } from "@opencode-ai/plugin/tool"
-import type { PluginInput } from "@opencode-ai/plugin"
+import type { MemoryHost } from "../host/types.js"
 import { startBootstrap, bootstrapStatus } from "../lib/bootstrap-runner.js"
 import { cancelJob } from "../lib/job-runner.js"
 
-export function createMemoryBootstrapTool(client: PluginInput["client"]) {
+export function createMemoryBootstrapTool(host: MemoryHost) {
   return tool({
     description:
       "Seed the wiki from this machine's ENTIRE OpenCode session history. " +
@@ -32,7 +32,7 @@ export function createMemoryBootstrapTool(client: PluginInput["client"]) {
       const action = args.action ?? "start"
       if (action === "status") return bootstrapStatus()
       if (action === "cancel") return cancelJob()
-      return startBootstrap(client, context.sessionID, {
+      return startBootstrap(host, context.sessionID, {
         limit: args.limit,
         minMessages: args.min_messages,
       })

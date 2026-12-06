@@ -1,5 +1,4 @@
-import type { Hooks, PluginInput } from "@opencode-ai/plugin"
-import { getContextUsage } from "../lib/context.js"
+import type { MemoryHost } from "../host/types.js"
 import { buildTranscriptChunks } from "../lib/transcript.js"
 import { distillTranscript } from "../lib/distill.js"
 import { readState, writeState } from "../lib/state.js"
@@ -21,19 +20,20 @@ const MIN_TRANSCRIPT_CHARS = 500
  * This replaces v1's in-session save nagging entirely: capture happens at
  * natural pauses, out-of-band, debounced by time AND token growth so that
  * however often session.idle fires, harvesting stays rare and cheap.
+ *
+ * Host-neutral: returns a handler called with the session ID of each
+ * session.idle event. Each host adapter subscribes it to its own event API.
  */
-export function createJanitorHook(client: PluginInput["client"], directory: string): Hooks["event"] {
+export function createJanitorHook(host: MemoryHost, directory: string): (sessionID: string) => Promise<void> {
   // Sessions currently being harvested — prevents overlapping runs
   const inFlight = new Set<string>()
   // Child sessions created by distillation this process — never harvest these
   const ownSessions = new Set<string>()
 
-  return async ({ event }) => {
-    if (event.type !== "session.idle") return
+  return async (sessionID) => {
     // Pause while any background memory job (bootstrap, consolidate) is
     // active — all drive distillation children; competing would race merges
     if (isJobRunning()) return
-    const sessionID = (event as any).properties?.sessionID
     if (typeof sessionID !== "string" || inFlight.has(sessionID) || ownSessions.has(sessionID)) return
 
     inFlight.add(sessionID)
@@ -42,18 +42,14 @@ export function createJanitorHook(client: PluginInput["client"], directory: stri
       if (state.pluginSessions.includes(sessionID)) return
 
       // Skip sub-sessions (Task subagents, our own distillation children)
-      try {
-        const { data: session } = await client.session.get({ path: { id: sessionID } })
-        if (!session || (session as any).parentID) return
-      } catch {
-        return
-      }
+      const session = await host.getSession(sessionID)
+      if (!session || session.parentID) return
 
       // Debounce: time AND token growth
       const cursor = state.cursors[sessionID] ?? { lastTokens: 0, lastHarvest: 0 }
       if (Date.now() - cursor.lastHarvest < HARVEST_MIN_INTERVAL_MS) return
 
-      const usage = await getContextUsage(client, sessionID)
+      const usage = await host.getContextUsage(sessionID)
       if (!usage) return
       if (tokenGrowth(usage.tokens.total, cursor.lastTokens) < HARVEST_MIN_TOKEN_GROWTH) return
 
@@ -61,9 +57,9 @@ export function createJanitorHook(client: PluginInput["client"], directory: stri
       // split into chunks rather than having its oldest part dropped — the
       // cursor moves past whatever is harvested, so dropped content would
       // never be seen again.
-      const { data: messages } = await client.session.messages({ path: { id: sessionID } })
+      const messages = await host.getMessages(sessionID)
       if (!messages) return
-      const chunks = buildTranscriptChunks(messages as any, cursor.lastMessageID)
+      const chunks = buildTranscriptChunks(messages, cursor.lastMessageID)
       const totalChars = chunks.reduce((sum, c) => sum + c.text.length, 0)
       if (totalChars < MIN_TRANSCRIPT_CHARS) return
 
@@ -74,7 +70,7 @@ export function createJanitorHook(client: PluginInput["client"], directory: stri
         // A bootstrap/consolidate job started meanwhile — yield to it
         if (isJobRunning()) break
 
-        const report = await distillTranscript(client, {
+        const report = await distillTranscript(host, {
           transcript: chunk.text,
           directory,
           parentSessionID: sessionID,

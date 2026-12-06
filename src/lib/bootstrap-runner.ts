@@ -1,4 +1,4 @@
-import type { PluginInput } from "@opencode-ai/plugin"
+import type { MemoryHost } from "../host/types.js"
 import { openDb, listHistorySessions, getSessionMessages } from "./db.js"
 import { buildTranscriptChunks } from "./transcript.js"
 import { distillTranscript } from "./distill.js"
@@ -15,7 +15,7 @@ const MIN_TRANSCRIPT_CHARS = 500
  * Returns a user-facing message; never throws.
  */
 export async function startBootstrap(
-  client: PluginInput["client"],
+  host: MemoryHost,
   excludeSessionID: string,
   opts: { limit?: number; minMessages?: number }
 ): Promise<string> {
@@ -76,7 +76,7 @@ export async function startBootstrap(
     }
 
     for (const [i, chunk] of chunks.entries()) {
-      const report = await distillTranscript(client, {
+      const report = await distillTranscript(host, {
         transcript: chunk.text,
         directory: session.directory,
         parentSessionID: excludeSessionID,

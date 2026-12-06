@@ -19,6 +19,14 @@ import { createV2Host, registerDistillerAgent, registerV2Tools } from "./v2.js"
  * through the 2.x domains. Returns the cleanup that stops the event stream.
  */
 export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
+  // OpenCode 1.18.x bundles a preview of the 2.x plugin runtime and calls
+  // setup() as well as server() on the same plugin. Its context has no
+  // location/session/tool/event domains, so the 1.x entry does all the work
+  // there. Bail out BEFORE touching shared module state: switching the
+  // history reader to the 2.x tables broke bootstrap on 1.18.34 (it found
+  // 0 sessions), because the 2.x tables don't exist in a 1.x database.
+  if (!isFullV2Context(ctx)) return () => {}
+
   setHistorySchema("v2")
   setWikiDirOption((ctx.options as Record<string, unknown> | undefined)?.["wikiDir"])
   const directory = ctx.location.directory
@@ -92,4 +100,18 @@ export async function setupV2(ctx: Plugin.Context): Promise<() => void> {
   })()
 
   return () => controller.abort()
+}
+
+/**
+ * True only for a real OpenCode 2.x plugin context. The 1.18.x preview
+ * runtime passes a context with just options/agent/catalog/command/... and
+ * none of the domains below.
+ */
+export function isFullV2Context(ctx: any): boolean {
+  return (
+    typeof ctx?.location?.directory === "string" &&
+    typeof ctx?.session?.hook === "function" &&
+    typeof ctx?.tool?.transform === "function" &&
+    typeof ctx?.event?.subscribe === "function"
+  )
 }

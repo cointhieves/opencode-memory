@@ -545,6 +545,38 @@ section("1.x entry: injection is appended once per request")
   check("1.x: distiller prompt not sent twice (agent carries it)", body && !("system" in body), Object.keys(body ?? {}).join(","))
 }
 
+section("1.18.x preview runtime: setup() must not disturb the 1.x entry (2026-12-06)")
+{
+  // OpenCode 1.18.34 calls BOTH server() and setup(). Its setup() context
+  // (packages/core/src/plugin/promise.ts at v1.18.34) has only these domains.
+  // Before the guard, setup() switched the shared history reader to the 2.x
+  // tables and memory_status/bootstrap saw 0 sessions on a 1.x database.
+  const { setupV2 } = await import(dist + "host/v2-plugin.js")
+  const db = await import(dist + "lib/db.js")
+  let agentTransforms = 0
+  const previewCtx = {
+    options: { wikiDir: "/somewhere/else" },
+    agent: { transform: async () => { agentTransforms++ }, reload: async () => {} },
+    aisdk: { sdk: async () => {}, language: async () => {} },
+    catalog: { transform: async () => {}, reload: async () => {} },
+    command: { transform: async () => {}, reload: async () => {} },
+    integration: { transform: async () => {}, reload: async () => {} },
+    plugin: { add: async () => {}, remove: async () => {} },
+    reference: { transform: async () => {}, reload: async () => {} },
+    skill: { transform: async () => {}, reload: async () => {} },
+  }
+  const wikiBefore = wiki.getWikiDir()
+  const histDb = { query: (sql) => ({ all: () => (sql.includes("session_v2") ? (() => { throw new Error("no such table: session_v2") })() : [{ id: "ses_1" }]) }) }
+  db.setHistorySchema("v1")
+  let threw = null
+  const cleanup = await setupV2(previewCtx).catch((e) => { threw = e })
+  check("preview setup() does not throw", threw === null, String(threw))
+  check("preview setup() returns a cleanup", typeof cleanup === "function")
+  check("preview setup() leaves the 1.x history reader in place", db.listHistorySessions(histDb).length === 1)
+  check("preview setup() leaves the wiki location alone", wiki.getWikiDir() === wikiBefore, wiki.getWikiDir())
+  check("preview setup() registers nothing", agentTransforms === 0, String(agentTransforms))
+}
+
 section("2.x entry: tools, injection, compaction and idle janitor via ctx")
 {
   const { setupV2 } = await import(dist + "host/v2-plugin.js")

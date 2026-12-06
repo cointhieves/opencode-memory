@@ -333,6 +333,15 @@ fixture for every defect found in the wild.
 
 Newest first, stamped in UTC. See `git log` for full detail.
 
+### 2026-12-06T21:00Z — fix: bootstrap found 0 sessions on OpenCode 1.18.x
+
+OpenCode 1.18.x calls the 2.x `setup()` entry as well as `server()` (it bundles
+a preview of the 2.x plugin runtime). `setup()` switched the shared history
+reader to the 2.x tables before failing on the preview's partial context, so
+`memory_status` and `memory_bootstrap` saw no sessions on a 1.x database.
+`setup()` now does nothing unless it gets a full 2.x context. Nothing else was
+affected: distillation, injection and tools all ran through the 1.x entry.
+
 ### 2026-12-06T19:30Z — OpenCode 2.x support (same build runs on 1.x)
 
 One default export serves both generations: OpenCode 2.x calls `setup(ctx)`,

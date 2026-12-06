@@ -120,6 +120,10 @@ src/
     (system = `DISTILL_SYSTEM`, permissions deny `*`), and the context hook strips tools.
     1.x uses the same agent via the `config` hook (`prompt` + `permission: {"*": "deny"}`;
     1.18.34 merges it after the user's rules so every tool is disabled).
+  - OpenCode 1.18.x ALSO calls `setup()` (a bundled 2.x preview runtime whose context has no
+    location/session/tool/event). `setupV2` must return early via `isFullV2Context()` before
+    touching any shared module state — it once flipped the history reader to the 2.x tables
+    and bootstrap saw 0 sessions on 1.18.34.
   - `opencode run` shuts its location down right after the turn, cancelling a janitor
     harvest started at that turn's end; interactive sessions are unaffected.
 

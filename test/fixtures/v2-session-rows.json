@@ -1,0 +1,115 @@
+{
+ "note": "Verbatim rows from an OpenCode 2.4.5 opencode.db (smoke-test session, native 2.x writes incl. a compaction). Used to test the 2.x history reader.",
+ "session_message": [
+  {
+   "id": "msg_24cafa8e60010pd5O1RgrA6Ygp",
+   "type": "user",
+   "seq": 5,
+   "data": "{\"time\":{\"created\":1796582910206},\"text\":\"List the names of every tool you have whose name starts with memory_ or is context_usage, comma-separated. Then answer: does your system prompt contain the text \\\"[MEMORY] Persistent wiki index\\\"? (yes/no)\",\"files\":[]}"
+  },
+  {
+   "id": "msg_24cafa909001vgUUXsdk4xDc09",
+   "type": "assistant",
+   "seq": 6,
+   "data": "{\"time\":{\"created\":1796582910226,\"firstToken\":1796582910830,\"streamed\":1796582913044,\"completed\":1796582913047},\"agent\":\"build\",\"model\":{\"id\":\"claude-haiku-4-5\",\"providerID\":\"anthropic\"},\"content\":[],\"finish\":\"stop\",\"rawFinish\":\"end_turn\",\"cost\":0,\"tokens\":{\"input\":3,\"output\":203,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":23873}}}"
+  },
+  {
+   "id": "msg_24cafb41e0019k706PaWee3Hju",
+   "type": "idle",
+   "seq": 12,
+   "data": "{\"time\":{\"created\":1796582913054},\"outcome\":\"succeeded\"}"
+  },
+  {
+   "id": "msg_24cafbbce001ggobhK8CvqL1Jj",
+   "type": "user",
+   "seq": 15,
+   "data": "{\"time\":{\"created\":1796582915041},\"text\":\"Call memory_status, then context_usage. Print both outputs verbatim, nothing else.\",\"files\":[]}"
+  },
+  {
+   "id": "msg_24cafbbeb001OluuC4SLWnq54I",
+   "type": "assistant",
+   "seq": 16,
+   "data": "{\"time\":{\"created\":1796582915058,\"firstToken\":1796582915561,\"streamed\":1796582915691,\"completed\":1796582915692},\"agent\":\"build\",\"model\":{\"id\":\"claude-haiku-4-5\",\"providerID\":\"anthropic\"},\"content\":[],\"finish\":\"tool-calls\",\"rawFinish\":\"tool_use\",\"cost\":0,\"tokens\":{\"input\":3,\"output\":62,\"reasoning\":0,\"cache\":{\"read\":23873,\"write\":226}}}"
+  },
+  {
+   "id": "msg_24cafbe7d001cNSX8kFUozIu71",
+   "type": "assistant",
+   "seq": 28,
+   "data": "{\"time\":{\"created\":1796582915717,\"firstToken\":1796582916136,\"streamed\":1796582919323,\"completed\":1796582919325},\"agent\":\"build\",\"model\":{\"id\":\"claude-haiku-4-5\",\"providerID\":\"anthropic\"},\"content\":[],\"finish\":\"stop\",\"rawFinish\":\"end_turn\",\"cost\":0,\"tokens\":{\"input\":7,\"output\":550,\"reasoning\":0,\"cache\":{\"read\":24099,\"write\":682}}}"
+  },
+  {
+   "id": "msg_24cafcca5001i05S8EfP7rqz2v",
+   "type": "idle",
+   "seq": 34,
+   "data": "{\"time\":{\"created\":1796582919333},\"outcome\":\"succeeded\"}"
+  },
+  {
+   "id": "msg_24cb0765e001vr4tLfLYq8fzlt",
+   "type": "user",
+   "seq": 37,
+   "data": "{\"time\":{\"created\":1796582962804},\"text\":\"/compact\",\"files\":[]}"
+  },
+  {
+   "id": "msg_24cb07681001l93KNyIcs1sRcs",
+   "type": "assistant",
+   "seq": 38,
+   "data": "{\"time\":{\"created\":1796582962842,\"firstToken\":1796582963478,\"streamed\":1796582963612,\"completed\":1796582963614},\"agent\":\"build\",\"model\":{\"id\":\"claude-haiku-4-5\",\"providerID\":\"anthropic\"},\"content\":[],\"finish\":\"tool-calls\",\"rawFinish\":\"tool_use\",\"cost\":0,\"tokens\":{\"input\":3,\"output\":57,\"reasoning\":0,\"cache\":{\"read\":24781,\"write\":559}}}"
+  },
+  {
+   "id": "msg_24cb079b0001C5wa1YhqZ9D642",
+   "type": "assistant",
+   "seq": 46,
+   "data": "{\"time\":{\"created\":1796582963640,\"firstToken\":1796582964031,\"streamed\":1796582966377,\"completed\":1796582966378},\"agent\":\"build\",\"model\":{\"id\":\"claude-haiku-4-5\",\"providerID\":\"anthropic\"},\"content\":[],\"finish\":\"stop\",\"rawFinish\":\"end_turn\",\"cost\":0,\"tokens\":{\"input\":5,\"output\":172,\"reasoning\":0,\"cache\":{\"read\":25340,\"write\":2111}}}"
+  },
+  {
+   "id": "msg_24cb084700012fqPR5A61zFQZS",
+   "type": "idle",
+   "seq": 52,
+   "data": "{\"time\":{\"created\":1796582966384},\"outcome\":\"succeeded\"}"
+  },
+  {
+   "id": "msg_24cb10e65001V805SGGzJSG2Hw",
+   "type": "compaction",
+   "seq": 56,
+   "data": "{\"metadata\":{\"keepID\":\"msg_24cb0765e001vr4tLfLYq8fzlt\"},\"time\":{\"created\":1796583001711},\"status\":\"completed\",\"reason\":\"manual\",\"model\":{\"id\":\"claude-haiku-4-5\",\"providerID\":\"anthropic\"},\"summary\":\"## Objective\\n- User requested memory status and context usage information\\n- User invoked `/compact` command to trigger session context compaction\\n\\n## Requirements\\n- (none)\\n\\n## Decisions\\n- (none)\\n\\n## Work State\\n\\n### Completed\\n- Called `mcp_Memory_status` and returned verbatim output showing 227 wiki pages (151 topics, 18 projects, 58 investigations), 50 of 177 sessions not yet bootstrapped, 19 investigations pending consolidation, index at 66% budget\\n- Called `mcp_Context_usage` and returned verbatim output showing 24,079 / 200,000 tokens (12%) used, 23,873 tokens in cache write\\n- Explained that `/compact` is a TUI-only command and cannot be executed through available tools; directing user to use Ctrl+P in terminal or allow automatic compaction\\n\\n### Active\\n- (none)\\n\\n### Blocked\\n- `/compact` cannot be executed programmatically; it is a client-side TUI command only\\n\\n## Next Move\\n- (none)\\n\\n## Relevant Files\\n- (none)\\n\\n## Important Context\\n- Wiki location: `/home/coder/.cache/oc2/wiki` (git repo, every write committed)\\n- Most recent wiki writes: opencode-plugin-dual-version-port.md, mimvox-local-voice-cloning.md, fetching-gated-web-content.md, opencode-claude-auth-token-refresh.md, opencode-v1-to-v2-upgrade.md (all 2026-12-06)\\n- Automatic compaction triggers at \u226530 min idle + \u22655K new tokens; manual compaction available via Ctrl+P \u2192 `/compact` in TUI\",\"cost\":0,\"tokens\":{\"input\":3,\"output\":409,\"reasoning\":0,\"cache\":{\"read\":5347,\"write\":9175}}}"
+  },
+  {
+   "id": "msg_24cb123a1001eF8E3MQf2aZbJz",
+   "type": "idle",
+   "seq": 59,
+   "data": "{\"time\":{\"created\":1796583007137},\"outcome\":\"succeeded\"}"
+  }
+ ],
+ "session_part": [
+  {
+   "message_id": "msg_24cafa909001vgUUXsdk4xDc09",
+   "ordinal": 0,
+   "data": "{\"type\":\"text\",\"text\":\"Memory tools: `mcp_Memory_bootstrap`, `mcp_Memory_consolidate`, `mcp_Memory_prune`, `mcp_Memory_recall`, `mcp_Memory_status`, `mcp_Memory_write`, `mcp_Context_usage`\\n\\nDoes my system prompt contain \\\"[MEMORY] Persistent wiki index\\\"? **Yes**\\n\\n---\\n\\nI'm ready to help! I have access to a comprehensive persistent wiki covering your infrastructure (Unraid/vortex, UniFi, Home Assistant, Plex), projects (OpenCode plugins, duodetector, imposter game), and troubleshooting investigations. \\n\\n**What would you like me to help with today?** Whether it's coding, debugging, deploying to Unraid, working with League of Legends APIs, managing backups, or anything else in your documented environment, I can pull relevant context and get started quickly.\"}"
+  },
+  {
+   "message_id": "msg_24cafbbeb001OluuC4SLWnq54I",
+   "ordinal": 0,
+   "data": "{\"type\":\"tool\",\"id\":\"toolu_01Q4L5VzXvZ5paf44bGwnPPH\",\"name\":\"memory_status\",\"executed\":false,\"state\":{\"status\":\"completed\",\"input\":{},\"content\":[{\"type\":\"text\",\"text\":\"Wiki: /home/coder/.cache/oc2/wiki\\nPages: 227 total \u2014 151 topics, 18 projects, 58 investigations\\nThis session: NOT yet harvested. The janitor harvests on idle (>=30 min since last harvest and >=5K new tokens); anything it misses is picked up by the next memory_bootstrap sweep.\\n\\nMost recently written pages:\\n- topics/opencode-plugin-dual-version-port.md (2026-12-06 17:20)\\n- topics/mimvox-local-voice-cloning.md (2026-12-06 17:12)\\n- topics/fetching-gated-web-content.md (2026-12-06 16:50)\\n- topics/opencode-claude-auth-token-refresh.md (2026-12-06 16:49)\\n- topics/opencode-v1-to-v2-upgrade.md (2026-12-06 16:49)\\n\\nBootstrap sweep: 50 of 177 sessions not yet distilled \u2014 run memory_bootstrap to catch up.\\nConsolidation: 19 investigation(s) not yet mined for reusable technique \u2014 run memory_consolidate to promote it into topics.\\n\\nPER-REQUEST COST OF THIS PLUGIN (injected into every message):\\n- Index:            42,824 chars  (~13,177 tokens), 188 page(s) listed\\n- Project overview: none (cwd matches no project page)\\n- TOTAL:            42,824 chars  (~13,177 tokens) = 6.6% of this model's 200,000-token window\\n- Last actually injected: 43,369 chars\\n\\nIndex budget: 65,000 chars (~20,000 tokens), 66% used. Derived from 10% of the context window, capped.\\n39 consolidated investigation(s) excluded from the index \u2014 technique is in topics, originals still searchable.\\nVersion control: wiki is a git repo (every write is committed).\"}],\"metadata\":{\"truncated\":false}},\"time\":{\"created\":1796582915563,\"ran\":1796582915637,\"completed\":1796582915667}}"
+  },
+  {
+   "message_id": "msg_24cafbbeb001OluuC4SLWnq54I",
+   "ordinal": 1,
+   "data": "{\"type\":\"tool\",\"id\":\"toolu_015Rk5LHnggs2SS1MJRCxRBZ\",\"name\":\"context_usage\",\"executed\":false,\"state\":{\"status\":\"completed\",\"input\":{},\"content\":[{\"type\":\"text\",\"text\":\"Context Usage: 24,079 / 200,000 tokens (12%)\\n\\nBreakdown:\\n  Input:     3\\n  Output:    203\\n  Reasoning: 0\\n  Cache Read:  0\\n  Cache Write: 23,873\\n\\nModel: claude-haiku-4-5 (anthropic)\\nContext Limit: 200,000 tokens\"}],\"metadata\":{\"truncated\":false}},\"time\":{\"created\":1796582915640,\"ran\":1796582915679,\"completed\":1796582915687}}"
+  },
+  {
+   "message_id": "msg_24cafbe7d001cNSX8kFUozIu71",
+   "ordinal": 0,
+   "data": "{\"type\":\"text\",\"text\":\"Wiki: /home/coder/.cache/oc2/wiki\\nPages: 227 total \u2014 151 topics, 18 projects, 58 investigations\\nThis session: NOT yet harvested. The janitor harvests on idle (>=30 min since last harvest and >=5K new tokens); anything it misses is picked up by the next memory_bootstrap sweep.\\n\\nMost recently written pages:\\n- topics/opencode-plugin-dual-version-port.md (2026-12-06 17:20)\\n- topics/mimvox-local-voice-cloning.md (2026-12-06 17:12)\\n- topics/fetching-gated-web-content.md (2026-12-06 16:50)\\n- topics/opencode-claude-auth-token-refresh.md (2026-12-06 16:49)\\n- topics/opencode-v1-to-v2-upgrade.md (2026-12-06 16:49)\\n\\nBootstrap sweep: 50 of 177 sessions not yet distilled \u2014 run memory_bootstrap to catch up.\\nConsolidation: 19 investigation(s) not yet mined for reusable technique \u2014 run memory_consolidate to promote it into topics.\\n\\nPER-REQUEST COST OF THIS PLUGIN (injected into every message):\\n- Index:            42,824 chars  (~13,177 tokens), 188 page(s) listed\\n- Project overview: none (cwd matches no project page)\\n- TOTAL:            42,824 chars  (~13,177 tokens) = 6.6% of this model's 200,000-token window\\n- Index budget: 65,000 chars (~20,000 tokens), 66% used. Derived from 10% of the context window, capped.\\n- 39 consolidated investigation(s) excluded from the index \u2014 technique is in topics, originals still searchable.\\n- Version control: wiki is a git repo (every write is committed).\\n\\nContext Usage: 24,079 / 200,000 tokens (12%)\\n\\nBreakdown:\\n  Input:     3\\n  Output:    203\\n  Reasoning: 0\\n  Cache Read:  0\\n  Cache Write: 23,873\\n\\nModel: claude-haiku-4-5 (anthropic)\\nContext Limit: 200,000 tokens\"}"
+  },
+  {
+   "message_id": "msg_24cb07681001l93KNyIcs1sRcs",
+   "ordinal": 0,
+   "data": "{\"type\":\"tool\",\"id\":\"toolu_01Nqo3ZPXn7aL5uH9vdBQiAS\",\"name\":\"skill\",\"executed\":false,\"state\":{\"status\":\"completed\",\"input\":{\"id\":\"opencode\"},\"content\":[{\"type\":\"text\",\"text\":\"<skill_content name=\\\"OpenCode\\\">\\n# Skill: OpenCode\\n\\n# OpenCode\\n\\nThis is an index of core OpenCode concepts. Before answering a question or\\nediting config, fetch the linked page at <https://opencode.ai/docs/> and use it\\nas the source of truth. Follow links from that page for detail, or fetch\\n<https://opencode.ai/docs/llms.txt> to find the right page.\\n\\n## Version policy\\n\\nAnswer for OpenCode V2. Use <https://opencode.ai/docs/> for V2, and do not use\\nweb search when the V2 docs cover the question. Consult\\n<https://opencode.ai/v1/docs/> (V1) only when the user asks about V1 or as\\nmigration input, and still produce V2 output unless they ask for V1.\\n<https://opencode.ai/config.json> still accepts deprecated V1 fields; never\\nrecommend fields it marks deprecated. If V2 docs are missing or contradictory,\\nsay so instead of falling back to V1.\\n\\n## [CLI](https://opencode.ai/docs/cli)\\n\\nTerminal and TUI preferences (`run`, `mini`, themes, input, sessions, tabs,\\ndiffs, alerts, keybindings, terminal plugins, debugging) live in global\\n`~/.config/opencode/cli.json` (or `$XDG_CONFIG_HOME/opencode/cli.json`).\\nThere is no project-local CLI config. `OPENCODE_CLI_CONFIG_CONTENT` merges\\ninline JSON over it. Most settings are also under `Ctrl+P` \u2192 **Open settings**.\\n\\n- [CLI settings](https://opencode.ai/docs/cli/config): terminal-only settings;\\n  do not put these in `opencode.json(c)`.\\n- [Keybinds](https://opencode.ai/docs/cli/keybinds): configured under\\n  `keybinds` in `cli.json` (`keybinds.leader` for the leader key,\\n  `leader.timeout` for timing; values can be a string, string array, or object\\n  with `preventDefault`; disable with `\\\"none\\\"` or `false`). Never guess\\n  command IDs, defaults, or key syntax.\\n\\n## [OpenCode configuration](https://opencode.ai/docs/config)\\n\\nServer and project configuration uses JSON or JSONC with the published schema:\\n\\n```jsonc\\n{\\n  \\\"$schema\\\": \\\"https://opencode.ai/config.json\\\",\\n}\\n```\\n\\nGlobal config lives at `~/.config/opencode/opencode.json(c)`. Project config\\nlives in any directory as `opencode.json(c)` or `.opencode/opencode.json(c)`.\\nDiscovery walks from the filesystem root down to the current Location directory,\\nmerging direct `opencode.json(c)` files first, then `.opencode/opencode.json(c)`\\nfiles \u2014 so any `.opencode` config overrides any direct config, and both\\noverride global config.\\n\\nCommon fields: `model`, `default_agent`, `permissions`, `agents`,\\n`commands`, `plugins`, `providers`, `mcp`, `skills`, `instructions`,\\n`references`, `formatter`, `lsp`.\\n\\nConfig changes apply live without a restart; OpenCode watches config files and\\nreloads agents, commands, skills, MCP servers, and plugins on save (and the TUI\\nwatches `cli.json`). Use `/reload` to force a full reload. Don't tell the\\nuser to restart OpenCode after editing config.\\n\\nPreserve unrelated settings when editing, never guess field shapes, and keep\\n`$schema` in examples without fetching it as a V2 reference.\\n\\n## [MCP servers](https://opencode.ai/docs/mcp-servers)\\n\\nConfigured under `mcp.servers`. Prefer the CLI so unrelated config is\\npreserved; pass `--global` unless the user wants project-local config:\\n\\n```sh\\nopencode mcp add <name> --global --url <remote-url>\\nopencode mcp list\\n```\\n\\nRemote servers use OAuth by default. If `mcp list` shows a server needs auth,\\ntell the user to run `/mcps`, select it, and sign in. Do not run\\n`opencode mcp auth` through the shell tool (its interactive auth link can be\\nhidden). Report the server as awaiting sign-in until status confirms connected.\\n\\nDo not ask for or store an API key when OAuth is supported. For header-based\\nauth, use `{env:MCP_API_KEY}` instead of inline secrets.\\n\\n## [V1 to V2 migration](https://opencode.ai/docs/migrate-v1)\\n\\nV1 config files and `.opencode/` definitions remain compatible; only the\\nserver API and plugin API have breaking changes. Converting to native V2 config\\nis optional. When asked to migrate, inspect the full config, preserve behavior\\nand unrelated settings, and for plugins also follow the\\n[plugins guide](https://opencode.ai/docs/build/plugins). If non-API V1\\nfunctionality fails in V2, use the `report` skill to file a compatibility bug.\\n\\n## [Plugins](https://opencode.ai/docs/build/plugins)\\n\\nCovers hooks, transforms, tools, plugin context, and package entrypoints. Also\\nsee [CLI plugins](https://opencode.ai/docs/build/plugins/cli) for TUI\\nextensions and [RPC](https://opencode.ai/docs/build/plugins/rpc) for custom\\nmethods and events shared across plugins or clients.\\n\\n## [Service](https://opencode.ai/docs/troubleshooting#check-the-background-service)\\n\\nClients such as the TUI connect to a shared background service that owns\\nsessions, config, plugins, permissions, and tool execution. It starts\\nautomatically; only restart it if stuck or unhealthy, not for config changes:\\n\\n```sh\\nopencode service restart\\nopencode service status\\n```\\n\\n## [API](https://opencode.ai/docs/api)\\n\\nThe server exposes an HTTP API described at `/openapi.json` (and published at\\n<https://opencode.ai/docs/openapi.json>).\\n\\nUse your built-in tools first (including `tools.opencode.*` and other Code Mode\\nnamespaces in `search(...)`). Only fall back to `opencode api` for things they\\ndo not cover; it handles service discovery and auth and accepts either\\n`<method> <path>` or an OpenAPI operation ID:\\n\\n```sh\\nopencode api get /api/info\\nopencode api post /api/example --data '{\\\"key\\\":\\\"value\\\"}'\\nopencode api get /api/example --header 'X-Example:value'\\n```\\n\\nRequest bodies default to `Content-Type: application/json`. When connected to\\nan explicit server, reuse its configured server and auth context.\\n\\n## [Client](https://opencode.ai/docs/build/client)\\n\\n`@opencode/client` is the generated TypeScript HTTP client. The default\\nentrypoint exposes Promise-based resource clients and async iterables for\\nstreams; `@opencode/client/effect` exposes typed Effects, Streams, decoded\\nschemas, and a `Service` API for managing the local background service from\\nNode.\\n\\n## [SDK](https://opencode.ai/docs/build/sdk)\\n\\nEmbeds OpenCode in-process without an HTTP listener. See the\\n[Effect SDK](https://opencode.ai/docs/build/sdk/effect) and\\n[Cloudflare Durable Objects SDK](https://opencode.ai/docs/build/sdk/cloudflare)\\nguides.\\n\\n## [Troubleshooting](https://opencode.ai/docs/troubleshooting)\\n\\nFirst determine whether the problem is in the client, shared server, or one\\nproject:\\n\\n- Check `opencode service status` and `opencode api get /api/info`.\\n- Run `opencode --standalone` (private server) to isolate shared-service issues.\\n- Inspect `~/.local/share/opencode/log/opencode.log` (`role=cli` for client\\n  startup, `role=server` for sessions, providers, plugins, permissions, tools).\\n- Reproduce once with `OPENCODE_LOG_LEVEL=DEBUG` when normal logs aren't enough.\\n- Do not delete or edit the database, service registration, or service config\\n  while diagnosing; back up persistent data before inspecting externally.\\n- Redact API keys, auth headers, prompts, file contents, and other sensitive\\n  data before sharing diagnostics.\\n\\nBase directory for this skill: skill://opencode\\nRelative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.\\nNote: file list is sampled.\\n\\n<skill_files>\\n</skill_files>\\n</skill_content>\"}],\"metadata\":{\"name\":\"OpenCode\",\"directory\":\"skill://opencode\",\"truncated\":false}},\"time\":{\"created\":1796582963480,\"ran\":1796582963602,\"completed\":1796582963608}}"
+  },
+  {
+   "message_id": "msg_24cb079b0001C5wa1YhqZ9D642",
+   "ordinal": 0,
+   "data": "{\"type\":\"text\",\"text\":\"The `/compact` command is a TUI command in OpenCode to trigger a manual context compaction. It compresses your current session's message history to free up token space. However, this is a **TUI-only command** \u2014 it runs in the OpenCode terminal interface, not through the API or tools I have available.\\n\\n**To compact your session:**\\n- If you're running OpenCode in the terminal/TUI, press `Ctrl+P` to open the command palette, type `/compact`, and press Enter.\\n- Alternatively, you can let OpenCode compact automatically when idle (the system does this at \u226530 min idle + \u22655K new tokens).\\n\\nIf you want me to help with something else (memory, context, or config), let me know!\"}"
+  }
+ ]
+}

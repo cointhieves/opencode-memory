@@ -1,9 +1,24 @@
 import type { Plugin } from "@opencode/plugin"
 import type { MemoryHost } from "./types.js"
-import type { TranscriptMessage } from "../lib/transcript.js"
+import { normalizeV2Messages } from "../lib/transcript-v2.js"
+import { openDb, getRawV2Messages } from "../lib/db.js"
 import type { ContextInfo } from "../lib/context.js"
 import type { ToolSpec } from "../tools/spec.js"
 import { toJsonSchema } from "../tools/spec.js"
+import { DISTILL_SYSTEM } from "../lib/distill.js"
+
+/**
+ * Hidden agent every distillation child runs as. Its system prompt REPLACES
+ * the default coding-agent prompt and it may use no tools at all.
+ *
+ * Why: a child running the default `build` agent treated the transcript as
+ * instructions — it answered the question quoted in it, and once ran 37 tool
+ * calls in the user's repo, rebuilt it and committed to git (2.4.5, observed
+ * in the isolated smoke test). Appending the distiller prompt as an
+ * instruction entry or a system part did not stop it. A distiller only ever
+ * needs to read the prompt and write text.
+ */
+export const DISTILLER_AGENT = "opencode-memory-distiller"
 
 /**
  * MemoryHost adapter for the OpenCode 2.x plugin API (@opencode/plugin).
@@ -15,13 +30,39 @@ import { toJsonSchema } from "../tools/spec.js"
 
 type Ctx = Plugin.Context
 
-/** Instruction-entry key that carries the distiller's system prompt */
-const DISTILL_INSTRUCTIONS_KEY = "opencode-memory-distiller"
-
 /** Model limits rarely change; re-read the model list at most this often */
 const MODEL_LIMIT_TTL_MS = 5 * 60_000
 
-export function createV2Host(ctx: Ctx): MemoryHost & { contextLimitFor(ref: { providerID: string; id: string }): Promise<number> } {
+export interface V2Host extends MemoryHost {
+  /** Context window of a model, or 0 when unknown */
+  contextLimitFor(ref: { providerID: string; id: string }): Promise<number>
+  /**
+   * Extra system prompt for one of our distillation children, when a caller
+   * asked for one other than the distiller agent's own (read by the `context`
+   * hook in v2-plugin.ts, which also strips all tools from these sessions)
+   */
+  systemFor(sessionID: string): string | undefined
+  /** Whether a session is one of our distillation children */
+  isDistillerSession(sessionID: string): boolean
+}
+
+/** Register the hidden, tool-less distiller agent (call once in setup) */
+export async function registerDistillerAgent(ctx: Ctx): Promise<void> {
+  await ctx.agent.transform((editor) => {
+    editor.update(DISTILLER_AGENT, (agent: any) => {
+      agent.description = "opencode-memory: distills session transcripts into wiki pages (internal)"
+      agent.mode = "subagent"
+      agent.hidden = true
+      agent.system = DISTILL_SYSTEM
+      agent.permissions = [{ action: "*", resource: "*", effect: "deny" }]
+    })
+  })
+}
+
+export function createV2Host(ctx: Ctx): V2Host {
+  /** Distillation child session ID -> its system prompt */
+  const childSystems = new Map<string, string>()
+  const children = new Set<string>()
   let limits: Map<string, number> | null = null
   let limitsAt = 0
 
@@ -50,6 +91,29 @@ export function createV2Host(ctx: Ctx): MemoryHost & { contextLimitFor(ref: { pr
     }
   }
 
+  /**
+   * A session's FULL history. The plugin API's session.context returns only
+   * what the model still sees — after a compaction that is the summary plus
+   * newer turns — so the janitor would silently lose everything between its
+   * last harvest and the compaction. The database keeps every message (this
+   * was verified against 2.4.5); session.context is only the fallback.
+   */
+  async function readHistory(sessionID: string): Promise<any[] | null> {
+    const db = await openDb()
+    if (db) {
+      try {
+        const messages = getRawV2Messages(db, sessionID)
+        if (messages.length > 0) return messages
+      } finally {
+        try {
+          db.close()
+        } catch {}
+      }
+    }
+    return readMessages(sessionID)
+  }
+
+  /** What the model currently sees in a session (post-compaction context) */
   async function readMessages(sessionID: string): Promise<any[] | null> {
     try {
       const messages = await ctx.session.context({ sessionID })
@@ -62,6 +126,15 @@ export function createV2Host(ctx: Ctx): MemoryHost & { contextLimitFor(ref: { pr
   return {
     contextLimitFor,
 
+    systemFor(sessionID) {
+      const system = childSystems.get(sessionID)
+      return system && system !== DISTILL_SYSTEM ? system : undefined
+    },
+
+    isDistillerSession(sessionID) {
+      return children.has(sessionID)
+    },
+
     async getSession(sessionID) {
       try {
         const session: any = await ctx.session.get({ sessionID })
@@ -73,23 +146,33 @@ export function createV2Host(ctx: Ctx): MemoryHost & { contextLimitFor(ref: { pr
     },
 
     async getMessages(sessionID) {
-      const messages = await readMessages(sessionID)
+      const messages = await readHistory(sessionID)
       return messages ? normalizeV2Messages(messages) : null
     },
 
     async getContextUsage(sessionID) {
-      const messages = await readMessages(sessionID)
+      const messages = await readHistory(sessionID)
       if (!messages) return null
       return contextUsageFromV2(messages, contextLimitFor)
     },
 
     async createChildSession(opts) {
       try {
-        const child: any = await ctx.session.create({
-          parentID: opts.parentID ?? null,
-          title: opts.title,
-        })
-        return typeof child?.id === "string" ? child.id : null
+        // NO parentID. In 2.x a session with a parent is a subagent: when it
+        // finishes, its last reply is posted into the parent as a
+        // <background-result> message, which starts a new turn in the USER'S
+        // session (verified live on 2.4.5). 1.x used parentID only to keep
+        // the child out of the session list; archiving does that here, and
+        // the janitor/bootstrap skip it through state.pluginSessions.
+        const child: any = await ctx.session.create({ title: opts.title, agent: DISTILLER_AGENT })
+        const id = typeof child?.id === "string" ? child.id : null
+        if (id) {
+          children.add(id)
+          try {
+            await ctx.session.update({ sessionID: id, archived: true })
+          } catch {}
+        }
+        return id
       } catch {
         return null
       }
@@ -97,10 +180,10 @@ export function createV2Host(ctx: Ctx): MemoryHost & { contextLimitFor(ref: { pr
 
     async promptSession(sessionID, system, text) {
       try {
-        // 2.x prompts carry no per-call system field. A keyed instruction
-        // entry renders in the session's instructions instead; re-putting the
-        // same value on follow-up prompts is a no-op.
-        await ctx.session.instructions.entry.put({ sessionID, key: DISTILL_INSTRUCTIONS_KEY, value: system })
+        // 2.x prompts carry no per-call system field (1.x had one). The
+        // distiller agent carries DISTILL_SYSTEM; any other system prompt is
+        // added by the `context` hook for this session's requests.
+        childSystems.set(sessionID, system)
         // prompt() returns once the message is admitted, not when answered
         const admitted: any = await ctx.session.prompt({ sessionID, text })
         await ctx.session.wait({ sessionID })
@@ -138,61 +221,6 @@ export function replyAfter(messages: any[], userMessageID: string | undefined): 
     .filter((c: any) => c?.type === "text" && typeof c.text === "string")
     .map((c: any) => c.text)
   return texts.length > 0 ? texts.join("\n") : null
-}
-
-/**
- * Convert 2.x session messages into the transcript shape the distiller reads
- * (the 1.x `{ info, parts }` form). User and assistant turns map directly;
- * shell commands become tool lines, compaction summaries become assistant
- * text, and everything else is kept as a content-less entry so the janitor
- * cursor can still point at it.
- */
-export function normalizeV2Messages(messages: any[]): TranscriptMessage[] {
-  const out: TranscriptMessage[] = []
-  for (const m of messages) {
-    const id = typeof m?.id === "string" ? m.id : undefined
-    switch (m?.type) {
-      case "user":
-      case "synthetic":
-        out.push({ info: { id, role: "user" }, parts: [{ type: "text", text: String(m.text ?? "") }] })
-        break
-      case "assistant": {
-        const parts: TranscriptMessage["parts"] = []
-        for (const c of m.content ?? []) {
-          if (c?.type === "text") parts.push({ type: "text", text: String(c.text ?? "") })
-          else if (c?.type === "tool") parts.push({ type: "tool", tool: c.name, state: { title: toolTitle(c.state) } })
-        }
-        out.push({ info: { id, role: "assistant" }, parts })
-        break
-      }
-      case "shell":
-        out.push({
-          info: { id, role: "user" },
-          parts: [{ type: "tool", tool: "shell", state: { title: String(m.command ?? "") } }],
-        })
-        break
-      case "compaction":
-        out.push({
-          info: { id, role: "assistant" },
-          parts: m.status === "completed" && m.summary ? [{ type: "text", text: String(m.summary) }] : [],
-        })
-        break
-      default:
-        out.push({ info: { id, role: String(m?.type ?? "other") }, parts: [] })
-    }
-  }
-  return out
-}
-
-/** One-line summary of a tool call, like the `title` 1.x tool parts carried */
-function toolTitle(state: any): string | undefined {
-  const input = state?.input
-  if (!input || typeof input !== "object") return undefined
-  for (const key of ["description", "command", "filePath", "path", "pattern", "url", "query", "page"]) {
-    const value = input[key]
-    if (typeof value === "string" && value.trim()) return value.trim()
-  }
-  return undefined
 }
 
 /**

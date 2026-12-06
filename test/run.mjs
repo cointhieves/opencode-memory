@@ -539,6 +539,16 @@ section("2.x entry: tools, injection, compaction and idle janitor via ctx")
       options: {},
       location: { directory: "/tmp", project: { id: "p" } },
       tool: { transform: async (cb) => cb({ add: (t) => reg.tools.push(t) }) },
+      agent: {
+        transform: async (cb) =>
+          cb({
+            update: (id, fn) => {
+              const agent = { id }
+              fn(agent)
+              reg.agents = [...(reg.agents ?? []), agent]
+            },
+          }),
+      },
       session: {
         hook: async (name, cb) => {
           reg.hooks[name] = cb
@@ -569,6 +579,12 @@ section("2.x entry: tools, injection, compaction and idle janitor via ctx")
   const { ctx, reg, emit } = mockCtx()
   const cleanup = await setupV2(ctx)
   check("2.x: setup returns a cleanup function", typeof cleanup === "function")
+  // A distiller child running the default build agent once made 37 tool calls
+  // in the user's repo and committed to git (2.4.5 smoke test, 2026-12-06)
+  const distiller = (reg.agents ?? []).find((a) => a.id === "opencode-memory-distiller")
+  check("2.x: hidden distiller agent registered", distiller?.hidden === true && distiller?.mode === "subagent", JSON.stringify(distiller))
+  check("2.x: distiller agent's system prompt is the distiller prompt", typeof distiller?.system === "string" && distiller.system.startsWith("You are a knowledge distiller"))
+  check("2.x: distiller agent may use no tools", JSON.stringify(distiller?.permissions) === '[{"action":"*","resource":"*","effect":"deny"}]', JSON.stringify(distiller?.permissions))
   check("2.x: 7 tools registered", reg.tools.length === 7, reg.tools.map((t) => t.name).join(","))
   check("2.x: tools are direct (not Code Mode)", reg.tools.every((t) => t.options?.codemode === false))
   const recall = reg.tools.find((t) => t.name === "memory_recall")
@@ -585,11 +601,13 @@ section("2.x entry: tools, injection, compaction and idle janitor via ctx")
   const { getLastUsedBudget } = wiki
   check("2.x: index budget uses the model's context window", getLastUsedBudget().contextTokens === 200_000, JSON.stringify(getLastUsedBudget()))
 
+  check("2.x: ordinary sessions get no distiller prompt", event.system.length === 2, String(event.system.length))
+
   const compaction = { system: [] }
   await reg.hooks["compaction"]?.(compaction)
   check("2.x: compaction note added", compaction.system.length === 1 && compaction.system[0].text.startsWith("MEMORY:"))
 
-  check("2.x: subscribes to session.idle only", JSON.stringify(reg.subscribed?.types) === '["session.idle"]')
+  check("2.x: janitor subscribes to end-of-turn events", ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.idle"].every((t) => reg.subscribed?.types?.includes(t)), JSON.stringify(reg.subscribed?.types))
   // A sub-session idles: the janitor must look it up and skip it (parentID)
   let looked = 0
   ctx.session.get = async ({ sessionID }) => {
@@ -597,7 +615,7 @@ section("2.x entry: tools, injection, compaction and idle janitor via ctx")
     return { id: sessionID, parentID: "ses_parent" }
   }
   await new Promise((r) => setTimeout(r, 10))
-  emit({ type: "session.idle", data: { sessionID: "ses_child" } })
+  emit({ type: "session.execution.succeeded", data: { sessionID: "ses_child" } })
   await new Promise((r) => setTimeout(r, 50))
   check("2.x: idle event reaches the janitor", looked === 1, `session.get calls=${looked}`)
   cleanup()
@@ -606,7 +624,8 @@ section("2.x entry: tools, injection, compaction and idle janitor via ctx")
 
 section("2.x host: messages, context usage, distillation round-trip")
 {
-  const { normalizeV2Messages, replyAfter, contextUsageFromV2, createV2Host } = await import(dist + "host/v2.js")
+  const { replyAfter, contextUsageFromV2, createV2Host } = await import(dist + "host/v2.js")
+  const { normalizeV2Messages } = await import(dist + "lib/transcript-v2.js")
   const { distillTranscript: distillV2 } = await import(dist + "lib/distill.js")
 
   // Shapes follow @opencode/client 2.4.5 generated types (SessionMessageInfo)
@@ -647,19 +666,22 @@ section("2.x host: messages, context usage, distillation round-trip")
   /** 2.x ctx whose child session answers prompts from a scripted queue */
   function distillCtx(replies) {
     const queue = [...replies]
-    const log = { created: [], instructions: [], interrupts: 0 }
+    const log = { created: [], updates: [], systemsSeen: [], interrupts: 0 }
     const history = []
     let n = 0
+    let host = null
     return {
       log,
+      bind: (h) => (host = h),
       ctx: {
         session: {
           create: async (input) => {
             log.created.push(input)
             return { id: "ses_child" }
           },
-          instructions: { entry: { put: async (input) => log.instructions.push(input) } },
-          prompt: async ({ text }) => {
+          update: async (input) => log.updates.push(input),
+          prompt: async ({ text, sessionID }) => {
+            log.systemsSeen.push(host?.systemFor(sessionID))
             const id = `u${++n}`
             history.push({ id, type: "user", text })
             const reply = queue.shift()
@@ -683,12 +705,21 @@ section("2.x host: messages, context usage, distillation round-trip")
   const frag = "## PAGE: Topic\nslug: v2-merge\ntitle: V2\ndescription: d\ntags: []\nnew fact\n## END"
   const mergedReply = "## PAGE: Topic\nslug: v2-merge\ntitle: V2\ndescription: d\ntags: []\nOLD FACT: port 8443\nnew fact\n## END"
   const ok = distillCtx([frag, mergedReply])
-  const okReport = await distillV2(createV2Host(ok.ctx), { transcript: "x".repeat(600), directory: "/tmp", parentSessionID: "ses_parent" })
+  const okHost = createV2Host(ok.ctx)
+  ok.bind(okHost)
+  const okReport = await distillV2(okHost, { transcript: "x".repeat(600), directory: "/tmp", parentSessionID: "ses_parent" })
   const after = wiki.readPage("topics/v2-merge.md")
   check("2.x distill: merge written", okReport?.written.includes("topics/v2-merge.md"), JSON.stringify(okReport))
   check("2.x distill: merged page keeps old + new", after?.body.includes("OLD FACT") && after?.body.includes("new fact"), after?.body)
-  check("2.x distill: child created under the parent", ok.log.created[0]?.parentID === "ses_parent", JSON.stringify(ok.log.created))
-  check("2.x distill: distiller system prompt set as instructions", ok.log.instructions.length === 2 && ok.log.instructions[0].value.length > 100)
+  // A child WITH a parentID is a 2.x subagent whose result is posted into the
+  // user's session and starts a new turn there (seen live on 2.4.5)
+  check("2.x distill: child has NO parent (no report into the user's session)", ok.log.created.length === 1 && ok.log.created[0]?.parentID == null, JSON.stringify(ok.log.created))
+  check("2.x distill: child runs as the tool-less distiller agent", ok.log.created[0]?.agent === "opencode-memory-distiller", JSON.stringify(ok.log.created))
+  check("2.x distill: child is tracked as a distiller session", okHost.isDistillerSession("ses_child") && !okHost.isDistillerSession("ses_user"))
+  check("2.x distill: child archived to stay out of session lists", ok.log.updates[0]?.sessionID === "ses_child" && ok.log.updates[0]?.archived === true, JSON.stringify(ok.log.updates))
+  // The agent already carries DISTILL_SYSTEM; the hook must not add it twice
+  check("2.x distill: no duplicate system prompt on top of the agent's", ok.log.systemsSeen.length === 2 && ok.log.systemsSeen.every((x) => x === undefined), JSON.stringify(ok.log.systemsSeen))
+  check("2.x distill: no system prompt for other sessions", okHost.systemFor("ses_user") === undefined)
 
   const bad = distillCtx([frag, null])
   const badReport = await distillV2(createV2Host(bad.ctx), { transcript: "x".repeat(600), directory: "/tmp" })
@@ -699,6 +730,37 @@ section("2.x host: messages, context usage, distillation round-trip")
   hang.ctx.session.wait = () => new Promise(() => {})
   const hangReport = await distillV2(createV2Host(hang.ctx), { transcript: "x".repeat(600), directory: "/tmp" })
   check("2.x distill: timeout returns null and interrupts the child", hangReport === null && hang.log.interrupts === 1, `interrupts=${hang.log.interrupts}`)
+}
+
+section("2.x history: full session read from opencode.db (verbatim 2.4.5 rows)")
+{
+  // session.context in 2.x returns only the post-compaction context (verified
+  // live: 11 messages before /compact, 2 after), so the 2.x janitor and
+  // bootstrap read history from the database. These rows are copied verbatim
+  // from a real 2.4.5 database: assistant content lives in session_part.
+  const rows = JSON.parse(readFileSync(new URL("./fixtures/v2-session-rows.json", import.meta.url), "utf8"))
+  const fakeDb = {
+    query: (sql) => ({
+      all: () => (sql.includes("FROM session_message") ? rows.session_message : sql.includes("FROM session_part") ? rows.session_part : []),
+    }),
+  }
+  const db = await import(dist + "lib/db.js")
+  const raw = db.getRawV2Messages(fakeDb, "ses_x")
+  check("v2 db: every message row read", raw.length === rows.session_message.length, `${raw.length}`)
+  check("v2 db: compaction survives in the full history", raw.some((m) => m.type === "compaction"))
+  const assistantsWithContent = raw.filter((m) => m.type === "assistant" && (m.content ?? []).length > 0).length
+  check("v2 db: assistant content restored from session_part", assistantsWithContent >= 2, `${assistantsWithContent}`)
+
+  db.setHistorySchema("v2")
+  const chunks = buildTranscriptChunks(db.getSessionMessages(fakeDb, "ses_x"))
+  const text = chunks.map((c) => c.text).join("\n")
+  check("v2 db: user prompts rendered", text.includes("USER:\nList the names of every tool"), text.slice(0, 300))
+  check("v2 db: assistant answer rendered", text.includes("ASSISTANT:") && text.includes("Context Usage: 24,079"), text.slice(0, 600))
+  check("v2 db: tool calls rendered", text.includes("[tool memory_status") && text.includes("[tool context_usage"), text)
+  const { contextUsageFromV2 } = await import(dist + "host/v2.js")
+  const usage = await contextUsageFromV2(raw, async () => 200_000)
+  check("v2 db: context usage from real token fields", (usage?.tokens.total ?? 0) > 1000 && usage?.model.id === "claude-haiku-4-5", JSON.stringify(usage))
+  db.setHistorySchema("v1")
 }
 
 // ───────────────────────── summary ─────────────────────────

@@ -10,6 +10,7 @@ import { createInjector } from "../hooks/inject.js"
 import { createJanitorHook } from "../hooks/janitor.js"
 import { COMPACTION_NOTE } from "../hooks/compaction.js"
 import { setWikiDirOption } from "../lib/wiki.js"
+import { setHistorySchema } from "../lib/db.js"
 import { createV1Host, toV1Tools, v1IdleEventHook } from "./v1.js"
 
 /**
@@ -26,6 +27,7 @@ export async function serverV1(
   { client, directory }: PluginInput,
   options?: Record<string, unknown>
 ): Promise<Hooks> {
+  setHistorySchema("v1")
   setWikiDirOption(options?.["wikiDir"])
   const host = createV1Host(client)
   const inject = createInjector(directory)

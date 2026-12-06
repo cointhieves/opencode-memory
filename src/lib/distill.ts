@@ -42,7 +42,7 @@ const PAGE_BLOCK_FORMAT =
   "<markdown body>\n" +
   "## END"
 
-const DISTILL_SYSTEM =
+export const DISTILL_SYSTEM =
   "You are a knowledge distiller for an engineering wiki. You receive a transcript " +
   "of a coding/ops session and extract DURABLE, REUSABLE knowledge — the things a " +
   "future session would need. You are ruthless about signal vs. noise.\n\n" +

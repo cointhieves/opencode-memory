@@ -480,6 +480,227 @@ section("tool specs: 1.x and 2.x hosts see the same tools (2026-12-06 port)")
   check("1.x executor reaches the spec's execute()", out === "No page found at: topics/does-not-exist.md", out)
 }
 
+section("entry point: one default export serves 1.x and 2.x (2026-12-06 port)")
+{
+  const entry = (await import(dist + "index.js")).default
+  check("default export has the plugin id", entry?.id === "opencode-memory", entry?.id)
+  check("default export has setup() for 2.x", typeof entry?.setup === "function")
+  check("default export has server() for 1.x", typeof entry?.server === "function")
+  const named = Object.keys(await import(dist + "index.js")).filter((k) => k !== "default")
+  // 1.18.x only reads the default export, but any extra export would be
+  // called as a legacy plugin by older loaders — keep the module surface minimal
+  check("no named exports besides default", named.length === 0, named.join(","))
+
+  // 2.x must load the plugin with NO 1.x SDK installed (and no 2.x SDK at
+  // runtime either). Copy dist/ somewhere with no node_modules up the tree
+  // and load the 2.x entry chain from there.
+  const { cpSync } = await import("node:fs")
+  const isolated = mkdtempSync(join(tmpdir(), "memdist-"))
+  cpSync(new URL("../dist/", import.meta.url), isolated, { recursive: true })
+  const loaded = await (async () => {
+    try {
+      await import(join(isolated, "host", "v2-plugin.js"))
+      await import(join(isolated, "index.js"))
+      return "ok"
+    } catch (err) {
+      return String(err?.message ?? err)
+    }
+  })()
+  check("2.x entry loads without any OpenCode SDK installed", loaded === "ok", loaded)
+  rmSync(isolated, { recursive: true, force: true })
+}
+
+section("1.x entry: injection is appended once per request")
+{
+  const { serverV1 } = await import(dist + "host/v1-plugin.js")
+  const { INDEX_MARKER } = await import(dist + "hooks/inject.js")
+  const hooks = await serverV1({ client: {}, directory: "/tmp" }, {})
+  const output = { system: ["base prompt"] }
+  await hooks["experimental.chat.system.transform"]({ model: { limit: { context: 200_000 } } }, output)
+  await hooks["experimental.chat.system.transform"]({ model: { limit: { context: 200_000 } } }, output)
+  check("1.x: index injected exactly once", output.system.filter((s) => s.startsWith(INDEX_MARKER)).length === 1, String(output.system.length))
+  const compaction = { context: [] }
+  await hooks["experimental.session.compacting"]({}, compaction)
+  check("1.x: compaction note added", compaction.context.length === 1 && compaction.context[0].startsWith("MEMORY:"))
+  check("1.x: 7 tools registered", Object.keys(hooks.tool).length === 7, Object.keys(hooks.tool).join(","))
+}
+
+section("2.x entry: tools, injection, compaction and idle janitor via ctx")
+{
+  const { setupV2 } = await import(dist + "host/v2-plugin.js")
+  const { toJsonSchema } = await import(dist + "tools/spec.js")
+  const { INDEX_MARKER } = await import(dist + "hooks/inject.js")
+
+  /** Stand-in for the 2.x plugin context: records registrations */
+  function mockCtx() {
+    const reg = { tools: [], hooks: {}, subscribed: null, wikiOption: null }
+    let pushEvent = null
+    const ctx = {
+      options: {},
+      location: { directory: "/tmp", project: { id: "p" } },
+      tool: { transform: async (cb) => cb({ add: (t) => reg.tools.push(t) }) },
+      session: {
+        hook: async (name, cb) => {
+          reg.hooks[name] = cb
+        },
+        get: async ({ sessionID }) => ({ id: sessionID, parentID: "ses_parent" }),
+      },
+      model: { list: async () => ({ data: [{ id: "claude-x", modelID: "claude-x", providerID: "anthropic", limit: { context: 200_000 } }] }) },
+      event: {
+        subscribe: (opts) => {
+          reg.subscribed = opts
+          return {
+            async *[Symbol.asyncIterator]() {
+              while (!opts.signal.aborted) {
+                const next = await new Promise((resolve) => {
+                  pushEvent = resolve
+                  opts.signal.addEventListener("abort", () => resolve(null), { once: true })
+                })
+                if (next) yield next
+              }
+            },
+          }
+        },
+      },
+    }
+    return { ctx, reg, emit: (e) => pushEvent?.(e) }
+  }
+
+  const { ctx, reg, emit } = mockCtx()
+  const cleanup = await setupV2(ctx)
+  check("2.x: setup returns a cleanup function", typeof cleanup === "function")
+  check("2.x: 7 tools registered", reg.tools.length === 7, reg.tools.map((t) => t.name).join(","))
+  check("2.x: tools are direct (not Code Mode)", reg.tools.every((t) => t.options?.codemode === false))
+  const recall = reg.tools.find((t) => t.name === "memory_recall")
+  const { createMemoryRecallTool } = await import(dist + "tools/memory-recall.js")
+  check("2.x: input schema is the spec's JSON Schema", JSON.stringify(recall?.input) === JSON.stringify(toJsonSchema(createMemoryRecallTool().args)))
+  const result = await recall?.execute({ page: "topics/does-not-exist.md" }, { sessionID: "ses_x" })
+  check("2.x: executor returns { content } with the spec's text", result?.content?.startsWith("No page found at: topics/does-not-exist.md"), JSON.stringify(result))
+
+  const event = { model: { providerID: "anthropic", id: "claude-x" }, system: [{ type: "text", text: "base" }] }
+  await reg.hooks["context"]?.(event)
+  await reg.hooks["context"]?.(event)
+  check("2.x: index injected as a text system part", event.system.some((p) => p.type === "text" && p.text.startsWith(INDEX_MARKER)))
+  check("2.x: index injected exactly once", event.system.filter((p) => p.text.startsWith(INDEX_MARKER)).length === 1)
+  const { getLastUsedBudget } = wiki
+  check("2.x: index budget uses the model's context window", getLastUsedBudget().contextTokens === 200_000, JSON.stringify(getLastUsedBudget()))
+
+  const compaction = { system: [] }
+  await reg.hooks["compaction"]?.(compaction)
+  check("2.x: compaction note added", compaction.system.length === 1 && compaction.system[0].text.startsWith("MEMORY:"))
+
+  check("2.x: subscribes to session.idle only", JSON.stringify(reg.subscribed?.types) === '["session.idle"]')
+  // A sub-session idles: the janitor must look it up and skip it (parentID)
+  let looked = 0
+  ctx.session.get = async ({ sessionID }) => {
+    looked++
+    return { id: sessionID, parentID: "ses_parent" }
+  }
+  await new Promise((r) => setTimeout(r, 10))
+  emit({ type: "session.idle", data: { sessionID: "ses_child" } })
+  await new Promise((r) => setTimeout(r, 50))
+  check("2.x: idle event reaches the janitor", looked === 1, `session.get calls=${looked}`)
+  cleanup()
+  await new Promise((r) => setTimeout(r, 10))
+}
+
+section("2.x host: messages, context usage, distillation round-trip")
+{
+  const { normalizeV2Messages, replyAfter, contextUsageFromV2, createV2Host } = await import(dist + "host/v2.js")
+  const { distillTranscript: distillV2 } = await import(dist + "lib/distill.js")
+
+  // Shapes follow @opencode/client 2.4.5 generated types (SessionMessageInfo)
+  const v2Session = [
+    { id: "m1", type: "agent-switched", agent: "build" },
+    { id: "m2", type: "user", text: "why does the deploy fail?", time: { created: 1 } },
+    {
+      id: "m3", type: "assistant", model: { providerID: "anthropic", id: "claude-x" },
+      content: [
+        { type: "reasoning", text: "thinking..." },
+        { type: "text", text: "Checking logs." },
+        { type: "tool", id: "c1", name: "bash", state: { status: "completed", input: { command: "kubectl logs deploy/api" }, content: [{ type: "text", text: "..." }] } },
+      ],
+      tokens: { input: 10, output: 50, reasoning: 0, cache: { read: 1000, write: 40 } },
+    },
+    { id: "m4", type: "shell", command: "git status", status: "exited" },
+    { id: "m5", type: "compaction", status: "completed", reason: "auto", summary: "Root cause: missing IAM role." },
+  ]
+  const normalized = normalizeV2Messages(v2Session)
+  check("normalize: every message keeps its id (cursor targets)", normalized.map((m) => m.info.id).join() === "m1,m2,m3,m4,m5")
+  const chunks = buildTranscriptChunks(normalized)
+  const text = chunks[0]?.text ?? ""
+  check("normalize: user text rendered", text.includes("USER:\nwhy does the deploy fail?"), text)
+  check("normalize: assistant text rendered, reasoning not", text.includes("Checking logs.") && !text.includes("thinking..."), text)
+  check("normalize: tool call rendered with its command", text.includes("[tool bash: kubectl logs deploy/api]"), text)
+  check("normalize: shell command rendered", text.includes("[tool shell: git status]"), text)
+  check("normalize: compaction summary kept", text.includes("Root cause: missing IAM role."), text)
+  check("normalize: cursor resumes after a message", !buildTranscriptChunks(normalized, "m3")[0]?.text.includes("Checking logs."))
+
+  const usage = await contextUsageFromV2(v2Session, async () => 200_000)
+  check("context usage: total = input+output+reasoning+cache", usage?.tokens.total === 1100, JSON.stringify(usage?.tokens))
+  check("context usage: limit and percentage", usage?.model.contextLimit === 200_000 && usage?.percentage === 1, JSON.stringify(usage?.model))
+
+  check("replyAfter: last assistant text after the prompt", replyAfter([...v2Session, { id: "u2", type: "user", text: "q" }, { id: "a2", type: "assistant", content: [{ type: "text", text: "first" }] }, { id: "a3", type: "assistant", content: [{ type: "text", text: "final" }] }], "u2") === "final")
+  check("replyAfter: no reply yet is null", replyAfter(v2Session, "m5") === null)
+  check("replyAfter: unknown prompt id is null", replyAfter(v2Session, "nope") === null)
+
+  /** 2.x ctx whose child session answers prompts from a scripted queue */
+  function distillCtx(replies) {
+    const queue = [...replies]
+    const log = { created: [], instructions: [], interrupts: 0 }
+    const history = []
+    let n = 0
+    return {
+      log,
+      ctx: {
+        session: {
+          create: async (input) => {
+            log.created.push(input)
+            return { id: "ses_child" }
+          },
+          instructions: { entry: { put: async (input) => log.instructions.push(input) } },
+          prompt: async ({ text }) => {
+            const id = `u${++n}`
+            history.push({ id, type: "user", text })
+            const reply = queue.shift()
+            if (reply != null) history.push({ id: `a${n}`, type: "assistant", content: [{ type: "text", text: reply }] })
+            return { id, type: "user" }
+          },
+          wait: async () => {},
+          context: async () => history,
+          interrupt: async () => {
+            log.interrupts++
+            return { interrupted: true }
+          },
+        },
+      },
+    }
+  }
+
+  guard("write v2 merge target", () =>
+    wiki.writePage({ relPath: "topics/v2-merge.md", type: "Topic", title: "V2", description: "d", tags: [], timestamp: "", body: "OLD FACT: port 8443" })
+  )
+  const frag = "## PAGE: Topic\nslug: v2-merge\ntitle: V2\ndescription: d\ntags: []\nnew fact\n## END"
+  const mergedReply = "## PAGE: Topic\nslug: v2-merge\ntitle: V2\ndescription: d\ntags: []\nOLD FACT: port 8443\nnew fact\n## END"
+  const ok = distillCtx([frag, mergedReply])
+  const okReport = await distillV2(createV2Host(ok.ctx), { transcript: "x".repeat(600), directory: "/tmp", parentSessionID: "ses_parent" })
+  const after = wiki.readPage("topics/v2-merge.md")
+  check("2.x distill: merge written", okReport?.written.includes("topics/v2-merge.md"), JSON.stringify(okReport))
+  check("2.x distill: merged page keeps old + new", after?.body.includes("OLD FACT") && after?.body.includes("new fact"), after?.body)
+  check("2.x distill: child created under the parent", ok.log.created[0]?.parentID === "ses_parent", JSON.stringify(ok.log.created))
+  check("2.x distill: distiller system prompt set as instructions", ok.log.instructions.length === 2 && ok.log.instructions[0].value.length > 100)
+
+  const bad = distillCtx([frag, null])
+  const badReport = await distillV2(createV2Host(bad.ctx), { transcript: "x".repeat(600), directory: "/tmp" })
+  check("2.x distill: failed merge keeps the existing page", wiki.readPage("topics/v2-merge.md")?.body.includes("OLD FACT"))
+  check("2.x distill: failed merge reported as skipped", badReport?.written.length === 0 && badReport?.skipped.length === 1, JSON.stringify(badReport))
+
+  const hang = distillCtx([])
+  hang.ctx.session.wait = () => new Promise(() => {})
+  const hangReport = await distillV2(createV2Host(hang.ctx), { transcript: "x".repeat(600), directory: "/tmp" })
+  check("2.x distill: timeout returns null and interrupts the child", hangReport === null && hang.log.interrupts === 1, `interrupts=${hang.log.interrupts}`)
+}
+
 // ───────────────────────── summary ─────────────────────────
 rmSync(wikiDir, { recursive: true, force: true })
 

@@ -1,4 +1,3 @@
-import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { listPages, deriveTOC, findProjectPage, tocBudgetFor, setLastUsedBudget, tocTruncationCount } from "../lib/wiki.js"
 import { readState } from "../lib/state.js"
 
@@ -10,7 +9,7 @@ const OVERVIEW_CHAR_CAP = 6_000
 const SCAN_TTL_MS = 60_000
 
 /** Identifies our block in the system array (idempotence + diagnostics) */
-const INDEX_MARKER = "[MEMORY] Persistent wiki index:\n"
+export const INDEX_MARKER = "[MEMORY] Persistent wiki index:\n"
 
 /** Chars actually injected on the last request — reported by memory_status */
 let lastInjectedChars = 0
@@ -28,17 +27,22 @@ export function getLastInjectedChars(): number {
  * This is the ONLY always-loaded cost of the plugin (index budgeted at
  * TOC_CONTEXT_SHARE of the context window, plus the overview).
  * Everything else is pulled on demand via memory_recall.
+ *
+ * Host-neutral: the returned function takes the model's context window size
+ * and the system texts already present, and returns the blocks to append
+ * (none when this request already carries the index). Each host adapter
+ * feeds it from its own system-prompt hook.
  */
-export function createInjectHook(directory: string): Hooks["experimental.chat.system.transform"] {
+export function createInjector(directory: string): (contextTokens: number, existing: readonly string[]) => string[] {
   let cached: { toc: string; overview: string; budget: number } | null = null
   let cachedAt = 0
 
-  return async (input, output) => {
+  return (contextTokens, existing) => {
+    const blocks: string[] = []
     try {
       // Index budget scales with the model actually in use (10% of its context
       // window by default), so a 1M-token model gets a far larger index than a
       // 200K one instead of both sharing one hardcoded number.
-      const contextTokens = (input as any)?.model?.limit?.context ?? 0
       const budget = tocBudgetFor(contextTokens)
       setLastUsedBudget(budget, contextTokens)
 
@@ -84,7 +88,7 @@ export function createInjectHook(directory: string): Hooks["experimental.chat.sy
       // Idempotence guard: if the host reuses the system array across turns,
       // an unconditional push would re-inject the whole index every request
       // and compound it. Never assume the array is fresh.
-      const alreadyInjected = output.system.some((s) => s.startsWith(INDEX_MARKER))
+      const alreadyInjected = existing.some((s) => s.startsWith(INDEX_MARKER))
 
       if (cached.toc && !alreadyInjected) {
         const block =
@@ -95,15 +99,16 @@ export function createInjectHook(directory: string): Hooks["experimental.chat.sy
           "details (exact endpoints, gotchas, access patterns) that override general " +
           "knowledge. Also check relevant pages before claiming you lack knowledge or " +
           "access for a task (credentials, APIs, debugging steps, deployment details)."
-        output.system.push(block)
+        blocks.push(block)
         lastInjectedChars = block.length + cached.overview.length
       }
       if (cached.overview && !alreadyInjected) {
-        output.system.push(cached.overview)
+        blocks.push(cached.overview)
       }
     } catch {
       // Never block the host application
     }
+    return blocks
   }
 }
 

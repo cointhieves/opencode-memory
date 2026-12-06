@@ -1,19 +1,8 @@
-import type { Plugin } from "@opencode-ai/plugin"
-import { createContextUsageTool } from "./tools/context-usage.js"
-import { createMemoryRecallTool } from "./tools/memory-recall.js"
-import { createMemoryWriteTool } from "./tools/memory-write.js"
-import { createMemoryBootstrapTool } from "./tools/memory-bootstrap.js"
-import { createMemoryConsolidateTool } from "./tools/memory-consolidate.js"
-import { createMemoryStatusTool } from "./tools/memory-status.js"
-import { createMemoryPruneTool } from "./tools/memory-prune.js"
-import { createInjectHook } from "./hooks/inject.js"
-import { createJanitorHook } from "./hooks/janitor.js"
-import { createCompactionHook } from "./hooks/compaction.js"
-import { setWikiDirOption } from "./lib/wiki.js"
-import { createV1Host, toV1Tools, v1IdleEventHook } from "./host/v1.js"
+import type { Plugin } from "@opencode/plugin"
+import type { PluginInput } from "@opencode-ai/plugin"
 
 /**
- * opencode-memory v2 — wiki-style persistent memory.
+ * opencode-memory — wiki-style persistent memory.
  *
  * Always-loaded surface: ONE system-prompt injection (derived TOC + recall
  * rule + matching project overview). Everything else is pulled on demand
@@ -24,34 +13,25 @@ import { createV1Host, toV1Tools, v1IdleEventHook } from "./host/v1.js"
  * plugin option in opencode.json). Plain markdown + YAML frontmatter;
  * Obsidian-compatible; git optional.
  *
- * The second argument carries per-plugin options from opencode.json
- * (`[path, { ... }]` entries). Hosts that predate plugin options simply
- * never pass it.
+ * ONE default export serves both OpenCode generations (the dual shape from
+ * https://opencode.ai/docs/build/plugins/migrate-v1):
+ * - OpenCode 2.x calls `setup(ctx)` (the `Plugin.define` shape).
+ * - OpenCode 1.x (1.18.29 and newer) calls `server(input, options)`.
+ * Each entry dynamically imports its own adapter, so neither generation's
+ * SDK has to be installed for the other to load the plugin.
  */
-export const MemoryPlugin: Plugin = async ({ client, directory }, options?: Record<string, unknown>) => {
-  setWikiDirOption(options?.["wikiDir"])
-  const host = createV1Host(client)
+const plugin = {
+  id: "opencode-memory",
 
-  return {
-    tool: toV1Tools([
-      createContextUsageTool(host),
-      createMemoryRecallTool(),
-      createMemoryWriteTool(),
-      createMemoryBootstrapTool(host),
-      createMemoryConsolidateTool(host, directory),
-      createMemoryStatusTool(directory),
-      createMemoryPruneTool(),
-    ]),
+  async setup(ctx: Plugin.Context) {
+    const { setupV2 } = await import("./host/v2-plugin.js")
+    return setupV2(ctx)
+  },
 
-    // Background janitor: harvest transcript deltas on session.idle
-    event: v1IdleEventHook(createJanitorHook(host, directory)),
-
-    // TOC + recall rule + project overview injection
-    "experimental.chat.system.transform": createInjectHook(directory),
-
-    // Rare last-ditch capture if compaction ever fires
-    "experimental.session.compacting": createCompactionHook(),
-  }
+  async server(input: PluginInput, options?: Record<string, unknown>) {
+    const { serverV1 } = await import("./host/v1-plugin.js")
+    return serverV1(input, options)
+  },
 }
 
-export default MemoryPlugin
+export default plugin

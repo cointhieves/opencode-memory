@@ -386,8 +386,24 @@ Status: branch `v2-port` created.
   dynamic import inside `server()`, keep the top-level module free of 1.x
   value imports, and verify by loading dist/index.js with no
   @opencode-ai/plugin installed.
-- Next: step 3 (V2 adapter: tools, context-hook injection, compaction hook,
-  session.idle subscription).
+  Committed as e947389.
+- Steps 3+4 DONE (2026-12-06): default export `{ id, setup, server }`; each
+  entry dynamically imports its adapter (host/v1-plugin.ts, host/v2-plugin.ts)
+  so neither SDK is needed by the other generation — 1.18.34 loader verified
+  in source (readV1Plugin: default object with id+server; file plugins MUST
+  export id). Named `MemoryPlugin` export removed (older loaders would call
+  it). inject.ts is now a neutral `createInjector`; compaction is a const.
+  host/v2.ts: tools via ctx.tool.transform (codemode:false), `context` hook
+  injection with model limit from ctx.model.list, `compaction` hook,
+  ctx.event.subscribe(session.idle), distillation = session.create(parentID)
+  + instructions.entry.put(system) + prompt + wait + context (last assistant
+  after our prompt), interrupt on timeout. 2.x messages normalized to the
+  transcript shape. Suite 150/150; 4 sabotages each caught.
+- OPEN QUESTIONS for live 2.x test (step 6): (1) does session.context return
+  full history or only post-compaction context? (no message.list in plugin
+  ctx); (2) does a child created with parentID report back into the PARENT
+  (user's) session when it goes idle? If yes, drop parentID and rely on
+  pluginSessions; (3) real message/token shapes vs generated types.
 - D1 Dual (1.x + 2.x) vs 2.x-only. Proposed: dual (other users on 1.x).
 - D2 Distillation in V2:
   (a) child session: create(parentID) + instructions.entry.put(system) +

@@ -118,6 +118,8 @@ src/
   - On the default `build` agent a child obeyed the transcript (once 37 tool calls + a git
     commit in the repo) → children run as hidden agent `opencode-memory-distiller`
     (system = `DISTILL_SYSTEM`, permissions deny `*`), and the context hook strips tools.
+    1.x uses the same agent via the `config` hook (`prompt` + `permission: {"*": "deny"}`;
+    1.18.34 merges it after the user's rules so every tool is disabled).
   - `opencode run` shuts its location down right after the turn, cancelling a janitor
     harvest started at that turn's end; interactive sessions are unaffected.
 

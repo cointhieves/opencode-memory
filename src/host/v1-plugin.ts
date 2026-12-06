@@ -11,7 +11,7 @@ import { createJanitorHook } from "../hooks/janitor.js"
 import { COMPACTION_NOTE } from "../hooks/compaction.js"
 import { setWikiDirOption } from "../lib/wiki.js"
 import { setHistorySchema } from "../lib/db.js"
-import { createV1Host, toV1Tools, v1IdleEventHook } from "./v1.js"
+import { createV1Host, registerV1DistillerAgent, toV1Tools, v1IdleEventHook } from "./v1.js"
 
 /**
  * OpenCode 1.x entry point (`server()` of the default export).
@@ -33,6 +33,11 @@ export async function serverV1(
   const inject = createInjector(directory)
 
   return {
+    // Hidden, tool-less agent that distillation children run as
+    config: async (config) => {
+      registerV1DistillerAgent(config)
+    },
+
     tool: toV1Tools([
       createContextUsageTool(host),
       createMemoryRecallTool(),

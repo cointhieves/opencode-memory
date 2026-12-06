@@ -42,6 +42,17 @@ const PAGE_BLOCK_FORMAT =
   "<markdown body>\n" +
   "## END"
 
+/**
+ * Agent every distillation child runs as, on both OpenCode generations. Its
+ * system prompt is DISTILL_SYSTEM (replacing the default coding-agent prompt)
+ * and it may use no tools: a child on the default agent treated a transcript
+ * as instructions and once made 37 tool calls in the user's repository,
+ * including a build and a git commit (OpenCode 2.4.5, 2026-12-06). A
+ * distiller only ever reads its prompt and writes text.
+ */
+export const DISTILLER_AGENT = "opencode-memory-distiller"
+export const DISTILLER_DESCRIPTION = "opencode-memory: distills session transcripts into wiki pages (internal)"
+
 export const DISTILL_SYSTEM =
   "You are a knowledge distiller for an engineering wiki. You receive a transcript " +
   "of a coding/ops session and extract DURABLE, REUSABLE knowledge — the things a " +

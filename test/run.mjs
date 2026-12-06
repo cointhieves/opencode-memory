@@ -282,13 +282,14 @@ const distillTranscript = (client, opts) => distillWithHost(createV1Host(client)
  */
 function mockClient(replies) {
   const queue = [...replies]
-  const calls = { prompts: 0, aborts: 0 }
+  const calls = { prompts: 0, aborts: 0, bodies: [] }
   return {
     calls,
     session: {
       create: async () => ({ data: { id: "child-session" } }),
-      prompt: async () => {
+      prompt: async (req) => {
         calls.prompts++
+        calls.bodies.push(req?.body)
         const next = queue.shift()
         return next == null ? { data: { parts: [] } } : { data: { parts: [{ type: "text", text: next }] } }
       },
@@ -523,6 +524,25 @@ section("1.x entry: injection is appended once per request")
   await hooks["experimental.session.compacting"]({}, compaction)
   check("1.x: compaction note added", compaction.context.length === 1 && compaction.context[0].startsWith("MEMORY:"))
   check("1.x: 7 tools registered", Object.keys(hooks.tool).length === 7, Object.keys(hooks.tool).join(","))
+
+  // Same hazard as 2.x: a distiller child on the default agent can act on
+  // the transcript with real tools. 1.x registers the agent via `config`.
+  const cfg = { agent: { build: { model: "keep/me" } } }
+  await hooks.config?.(cfg)
+  const agent = cfg.agent["opencode-memory-distiller"]
+  check("1.x: user's agents left intact", cfg.agent.build?.model === "keep/me")
+  check("1.x: hidden subagent registered", agent?.hidden === true && agent?.mode === "subagent", JSON.stringify(agent))
+  check("1.x: distiller agent denies every tool", JSON.stringify(agent?.permission) === '{"*":"deny"}', JSON.stringify(agent?.permission))
+  check("1.x: distiller agent prompt is the distiller prompt", typeof agent?.prompt === "string" && agent.prompt.startsWith("You are a knowledge distiller"))
+  const empty = {}
+  await hooks.config?.(empty)
+  check("1.x: agent registered when config has no agent map", empty.agent?.["opencode-memory-distiller"]?.hidden === true)
+
+  const client = mockClient(["NOTHING TO SAVE"])
+  await distillTranscript(client, { transcript: "x".repeat(600), directory: "/tmp" })
+  const body = client.calls.bodies[0]
+  check("1.x: distiller prompts run as the distiller agent", body?.agent === "opencode-memory-distiller", JSON.stringify(body?.agent))
+  check("1.x: distiller prompt not sent twice (agent carries it)", body && !("system" in body), Object.keys(body ?? {}).join(","))
 }
 
 section("2.x entry: tools, injection, compaction and idle janitor via ctx")

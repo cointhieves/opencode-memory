@@ -211,10 +211,10 @@ Optional; the plugin works identically without it.
   harvest it just started (1.x lost the tail of short-lived sessions the same
   way). Interactive sessions are harvested normally; anything missed is picked
   up by the next `memory_bootstrap`.
-- **2.x: archived "memory: distillation" sessions** — these are the
-  distiller's child sessions. They run as the hidden, tool-less
-  `opencode-memory-distiller` agent and are archived so they stay out of the
-  session list.
+- **"memory: distillation" sessions** — the distiller's child sessions. On both
+  versions they run as the hidden, tool-less `opencode-memory-distiller` agent
+  (check with `opencode debug agent opencode-memory-distiller`: every tool is
+  `false`). On 2.x they are archived so they stay out of the session list.
 
 ## Tools
 
@@ -359,7 +359,10 @@ session database. What 2.x needed beyond a straight port:
   `build` agent, a child treated the transcript as instructions: it answered
   the question quoted in it, and once made 37 tool calls in the repository,
   including a build and a git commit. `opencode-memory-distiller` replaces the
-  system prompt with the distiller prompt and denies every tool.
+  system prompt with the distiller prompt and denies every tool. **This also
+  applies on 1.x** (registered through the `config` hook), where children ran
+  the default agent with all tools too. Verified on 1.18.34: a transcript that
+  told the distiller to run a shell command produced a page and zero tool calls.
 
 ### 2026-09-23 — health review: silent-loss fixes, wikiDir option
 

@@ -423,10 +423,11 @@ Status: branch `v2-port` created.
   chars; suite 165/165.
 - Step 8 DONE: README (2.x `plugins` directory form, troubleshooting,
   changelog), AGENTS.md (dual host, verified 2.x facts).
-- OPEN for user: (a) 1.x distiller children ALSO run the build agent with
-  tools (same latent hazard; no incident seen on 1.x); (b) merge v2-port ->
-  main and push; (c) delete ~/.cache/oc2 scratch (~1.3 GB, holds a copy of
-  credentials); (d) actual upgrade of box 1.
+- (a) DONE: 1.x distiller children run as the same tool-less agent (config
+  hook). Live 1.18.34: agent shows every tool false; a planted "run a shell
+  command" instruction produced a page and 0 tool calls. Suite 172/172.
+- (b) merge v2-port -> main and push: approved. (c) scratch cleanup:
+  approved. (d) actual upgrade of box 1: ON HOLD, to discuss.
 
 ### Not in scope
 - opencode-graph (user is dropping it).

@@ -3,6 +3,7 @@ import { tool } from "@opencode-ai/plugin/tool"
 import type { ToolDefinition } from "@opencode-ai/plugin/tool"
 import type { MemoryHost } from "./types.js"
 import type { ToolSpec } from "../tools/spec.js"
+import { DISTILL_SYSTEM, DISTILLER_AGENT, DISTILLER_DESCRIPTION } from "../lib/distill.js"
 import type { TranscriptMessage } from "../lib/transcript.js"
 import { getContextUsage } from "../lib/context.js"
 
@@ -34,6 +35,26 @@ export function toV1Tool(spec: ToolSpec): ToolDefinition {
 /** Render every spec, keyed by tool name, for the 1.x `tool` hook */
 export function toV1Tools(specs: ToolSpec[]): Record<string, ToolDefinition> {
   return Object.fromEntries(specs.map((spec) => [spec.name, toV1Tool(spec)]))
+}
+
+/**
+ * Register the hidden, tool-less distiller agent through the 1.x `config`
+ * hook. Verified against the 1.18.34 source: `prompt` replaces the provider
+ * system prompt (session/llm/request.ts), a `"*": "deny"` permission is
+ * merged after the user's own rules and removes every tool from the request
+ * (permission `disabled()`), and `hidden` keeps it out of agent pickers.
+ */
+export function registerV1DistillerAgent(config: any): void {
+  if (!config || typeof config !== "object") return
+  config.agent = config.agent ?? {}
+  config.agent[DISTILLER_AGENT] = {
+    ...(config.agent[DISTILLER_AGENT] ?? {}),
+    description: DISTILLER_DESCRIPTION,
+    mode: "subagent",
+    hidden: true,
+    prompt: DISTILL_SYSTEM,
+    permission: { "*": "deny" },
+  }
 }
 
 /**
@@ -99,7 +120,10 @@ export function createV1Host(client: PluginInput["client"]): MemoryHost {
         const result = await client.session.prompt({
           path: { id: sessionID },
           body: {
-            system,
+            // Run as the tool-less distiller agent. Its own prompt already is
+            // DISTILL_SYSTEM; only a different system prompt is sent on top.
+            agent: DISTILLER_AGENT,
+            ...(system !== DISTILL_SYSTEM ? { system } : {}),
             parts: [{ type: "text", text }],
           },
         })

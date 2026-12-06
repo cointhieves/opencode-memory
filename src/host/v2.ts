@@ -5,20 +5,12 @@ import { openDb, getRawV2Messages } from "../lib/db.js"
 import type { ContextInfo } from "../lib/context.js"
 import type { ToolSpec } from "../tools/spec.js"
 import { toJsonSchema } from "../tools/spec.js"
-import { DISTILL_SYSTEM } from "../lib/distill.js"
+import { DISTILL_SYSTEM, DISTILLER_AGENT, DISTILLER_DESCRIPTION } from "../lib/distill.js"
 
-/**
- * Hidden agent every distillation child runs as. Its system prompt REPLACES
- * the default coding-agent prompt and it may use no tools at all.
- *
- * Why: a child running the default `build` agent treated the transcript as
- * instructions — it answered the question quoted in it, and once ran 37 tool
- * calls in the user's repo, rebuilt it and committed to git (2.4.5, observed
- * in the isolated smoke test). Appending the distiller prompt as an
- * instruction entry or a system part did not stop it. A distiller only ever
- * needs to read the prompt and write text.
- */
-export const DISTILLER_AGENT = "opencode-memory-distiller"
+// Appending the distiller prompt as an instruction entry or a system part did
+// not stop a default-agent child from acting on the transcript; only an agent
+// whose system prompt REPLACES the default and that has no tools does.
+export { DISTILLER_AGENT }
 
 /**
  * MemoryHost adapter for the OpenCode 2.x plugin API (@opencode/plugin).
@@ -50,7 +42,7 @@ export interface V2Host extends MemoryHost {
 export async function registerDistillerAgent(ctx: Ctx): Promise<void> {
   await ctx.agent.transform((editor) => {
     editor.update(DISTILLER_AGENT, (agent: any) => {
-      agent.description = "opencode-memory: distills session transcripts into wiki pages (internal)"
+      agent.description = DISTILLER_DESCRIPTION
       agent.mode = "subagent"
       agent.hidden = true
       agent.system = DISTILL_SYSTEM
